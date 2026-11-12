@@ -9,6 +9,53 @@ do resultado — e vai ficar tentado a "consertar" o que já estava certo.
 
 ---
 
+## 12/11/2026 — benchmarks na mesma janela dos preços, e o que isso revelou
+
+**Decisão:** o Ibovespa passa a vir do Yahoo (`^BVSP`) junto com os preços, e
+`buscar_serie_bcb()` fatia sozinha a janela quando ela passa de 9 anos. IBOV,
+Selic e CDI agora cobrem 2000–2026, como a série de preços.
+
+**Por que não dava para deixar como estava.** Preço de dois anos contra CDI de
+três meses não é comparação ruim, é comparação inexistente — e o gráfico sai
+bonito do mesmo jeito. Enquanto os benchmarks eram curtos, o notebook da
+carteira precisava recortar tudo na sub-janela, e o painel de variáveis caía
+de 6.000 para 567 linhas por causa de uma coluna.
+
+**O SGS recusa janela de mais de 10 anos em série diária** (HTTP 406, com a
+mensagem explicando). `fatiar_janelas()` quebra em blocos de 9 anos, e
+`_buscar_serie_bcb_fatiada()` devolve **None se qualquer bloco falhar**, em vez
+de juntar o que deu certo. O motivo é o tipo de erro: taxa diária vira
+rendimento por produtório, e um pedaço faltando no meio não aparece como erro
+— aparece como rendimento menor, para sempre.
+
+**Conferência:** o IBOV do Yahoo bate com o da brapi nos 71 dias em comum
+(diferença máxima 0,0001%). Índice não tem ajuste de provento, então aqui
+misturar fontes é inofensivo — ao contrário do que vale para ação.
+
+### Dois defeitos que só a série longa revelou
+
+**1. O `indices.py` comparava todo ativo com o CDI da janela global.** Com
+todos os tickers em 64 pregões isso dava no mesmo. Com 26 anos de série, o
+GARE11 — que estreou em 2024 — aparecia rendendo 22% "contra" um CDI de
+2.084%, que é o acumulado desde 2000. O número estava certo; a comparação,
+sem sentido. Agora `comparar_com_benchmarks()` calcula CDI e IBOV **na janela
+do próprio ativo**, e a saída mostra as duas colunas lado a lado.
+
+**2. A ISAE4 tem um desdobramento que a fonte não ajustou.** Em 09/05/2006 o
+fechamento ajustado cai 99,98%, de 5.352,80 para 1,31 — fator de ~1.000 que o
+Yahoo não aplicou para trás (o papel era TRPL4). Varri os 62 mil pregões: é o
+único caso, e o IBOV está limpo (maior salto, 14,78% em 12/03/2020, é a
+pandemia).
+
+**Não apaguei nada, e isso é escolha.** O `banco.py` já carrega, na
+`data_limite_para_historico()`, o registro de treze linhas boas apagadas em
+26/10/2026 por parecerem implausíveis. Aqui a evidência é mais forte — um
+fator redondo de 1.000, não um número estranho —, mas o remédio continua sendo
+avisar, não remover: `saltos_suspeitos()` roda a cada backfill e imprime a
+data. Quem for analisar a ISAE4 em série longa começa depois de 09/05/2006.
+
+---
+
 ## 12/11/2026 — Yahoo Finance como fonte do histórico longo
 
 **Decisão:** o histórico diário passa a vir do endpoint `chart` do Yahoo

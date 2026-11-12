@@ -19,7 +19,8 @@ ja tinha o dia 23/10 e o BCB tambem parava em 23/10, mas a defasagem varia.
 Quem comparar rendimento acumulado precisa cortar as series na mesma data.
 """
 import sqlite3
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 
 import requests
 
@@ -41,6 +42,17 @@ SERIES_BCB = {
 }
 
 URL_SGS = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados"
+
+# O SGS recusa janela maior que 10 anos em serie diaria -- responde HTTP 406
+# com "O sistema aceita uma janela de consulta de, no maximo, 10 anos em
+# series de periodicidade diaria". Medido em 12/11/2026 pedindo 2000-2026.
+# Fatiamos em blocos de 9 anos (folga para ano bissexto e para o limite ser
+# contado de forma diferente do nosso calculo) e juntamos na leitura.
+JANELA_MAXIMA_BCB_ANOS = 9
+
+# Simbolo do Ibovespa no Yahoo. Igual ao da brapi por coincidencia: `^BVSP` e
+# o codigo de mercado, nao da fonte.
+SIMBOLO_IBOV_YAHOO = "^BVSP"
 
 # O que cada codigo e, para o `tipo` da tabela indices.
 TIPOS = {
@@ -89,15 +101,73 @@ def buscar_ibov(intervalo=None):
     return convertidos
 
 
+def buscar_ibov_longo(desde, ate=None):
+    """Ibovespa diario do Yahoo, [(data_iso, fechamento)], ou None se falhar.
+
+    Existe porque buscar_ibov() herda o teto de 3 meses do plano da brapi, e o
+    historico de precos passou a ter anos (ver DECISOES.md de 12/11/2026):
+    benchmark de 3 meses contra serie de 2 anos nao compara nada.
+
+    O import fica aqui dentro para indices.py nao depender do coletor_yahoo
+    quando so se quer a Selic.
+    """
+    from coletor_yahoo import buscar_historico_yahoo
+
+    pontos = buscar_historico_yahoo(SIMBOLO_IBOV_YAHOO, desde, ate)
+    if pontos is None:
+        return None
+
+    convertidos = []
+    for ponto in pontos:
+        data_iso = _data_do_ponto(ponto)
+        if data_iso is None or ponto.get("close") is None:
+            continue
+        convertidos.append((data_iso, float(ponto["close"])))
+    return convertidos
+
+
+def fatiar_janelas(data_inicial, data_final, anos=JANELA_MAXIMA_BCB_ANOS):
+    """Quebra [inicial, final] em pedacos de no maximo `anos`, em ISO.
+
+    Funcao separada e sem rede de proposito: o limite de 10 anos do SGS e a
+    parte do backfill longo que mais pode errar em silencio (um bloco com
+    buraco vira serie com buraco), e assim da para testar a divisao sozinha.
+    """
+    inicio = datetime.strptime(data_inicial, "%Y-%m-%d")
+    fim = datetime.strptime(data_final, "%Y-%m-%d")
+    if fim < inicio:
+        return []
+
+    janelas = []
+    atual = inicio
+    while atual <= fim:
+        # -1 dia para o proximo bloco comecar no dia seguinte, sem sobrepor
+        # nem pular: sobreposicao nao faria mal (UNIQUE no banco), buraco sim.
+        proximo_fim = min(atual.replace(year=atual.year + anos) - timedelta(days=1), fim)
+        janelas.append((atual.strftime("%Y-%m-%d"), proximo_fim.strftime("%Y-%m-%d")))
+        atual = proximo_fim + timedelta(days=1)
+    return janelas
+
+
 def buscar_serie_bcb(nome, data_inicial, data_final=None):
     """Devolve [(data_iso, valor)] de uma serie do SGS, ou None se falhar.
 
     `nome` e uma chave de SERIES_BCB ('SELIC' ou 'CDI'). As datas entram e
     saem em ISO ('YYYY-MM-DD'); a conversao para o formato brasileiro que o
     BCB exige acontece aqui dentro.
+
+    Janela maior que JANELA_MAXIMA_BCB_ANOS e fatiada e remontada aqui: o SGS
+    recusa consulta diaria de mais de 10 anos. Quem chama nao precisa saber.
     """
     if nome not in SERIES_BCB:
         raise ValueError(f"serie desconhecida: {nome!r}. Conhecidas: {sorted(SERIES_BCB)}.")
+
+    limite = data_final or hoje_b3()
+    janelas = fatiar_janelas(data_inicial, limite)
+    if len(janelas) > 1:
+        print(f"{nome}: janela de {data_inicial} a {limite} dividida em "
+              f"{len(janelas)} consultas (o SGS aceita no maximo 10 anos por vez).")
+        return _buscar_serie_bcb_fatiada(nome, janelas)
 
     params = {"formato": "json", "dataInicial": _para_formato_bcb(data_inicial)}
     if data_final is not None:
@@ -123,6 +193,26 @@ def buscar_serie_bcb(nome, data_inicial, data_final=None):
         return None
 
     return _converter_pontos_bcb(dados, nome)
+
+
+def _buscar_serie_bcb_fatiada(nome, janelas, pausa=1.0):
+    """Roda uma consulta por janela e junta, sem duplicar data.
+
+    Um bloco que falha derruba tudo (devolve None) em vez de devolver serie
+    com buraco: taxa diaria vira rendimento por produtorio, e um pedaco
+    faltando nao aparece como erro, aparece como rendimento menor.
+    """
+    por_data = {}
+    for posicao, (inicio, fim) in enumerate(janelas):
+        if posicao > 0:
+            time.sleep(pausa)
+        pedaco = buscar_serie_bcb(nome, inicio, fim)
+        if pedaco is None:
+            print(f"ERRO: o bloco {inicio} a {fim} de {nome} falhou. "
+                  f"Nada sera gravado, para a serie nao ficar com buraco.")
+            return None
+        por_data.update(dict(pedaco))
+    return sorted(por_data.items())
 
 
 def _converter_pontos_bcb(dados, nome):
@@ -321,10 +411,39 @@ def _tickers_no_banco():
     return [linha[0] for linha in linhas]
 
 
+def comparar_com_benchmarks(ticker, inicio=None, fim=None):
+    """Rendimento do ticker e dos benchmarks NA JANELA DO PROPRIO TICKER.
+
+    Esta funcao existe por causa de um erro que so apareceu quando a serie
+    ficou longa (12/11/2026). Antes, todos os tickers tinham os mesmos 64
+    pregoes, entao comparar cada um com o CDI da janela global dava no mesmo.
+    Com a serie de 26 anos, o GARE11 -- que estreou em 2024 -- aparecia
+    rendendo 22% "contra" um CDI de 2.084%, que e o acumulado desde 2000.
+    O numero estava certo e a comparacao, sem sentido.
+
+    Devolve None quando o ticker nao tem dois pontos no intervalo.
+    """
+    serie = carregar_serie_ticker(ticker, inicio, fim)
+    retorno = variacao_percentual(serie)
+    if retorno is None:
+        return None
+
+    primeiro, ultimo = serie[0][0], serie[-1][0]
+    return {
+        "ticker": ticker,
+        "retorno": retorno,
+        "pregoes": len(serie),
+        "inicio": primeiro,
+        "fim": ultimo,
+        "cdi": rendimento("CDI", TIPO_TAXA_DIARIA, primeiro, ultimo),
+        "ibov": rendimento(CODIGO_IBOV, TIPO_PRECO, primeiro, ultimo),
+    }
+
+
 def _imprimir_comparacao():
     inicio, fim = janela_comparavel()
     if inicio is None:
-        print("Sem dados. Rode backfill_historico.py e backfill_indices.py antes.")
+        print("Sem dados. Rode backfill_yahoo.py e backfill_indices.py antes.")
         return
 
     cdi = rendimento("CDI", TIPO_TAXA_DIARIA, inicio, fim)
@@ -333,30 +452,44 @@ def _imprimir_comparacao():
         print("Faltam CDI ou IBOV no banco. Rode backfill_indices.py antes.")
         return
 
-    print(f"Rendimento de {inicio} a {fim} -- janela em que todas as series existem.")
-    print("Acoes pelo fechamento ajustado; IBOV por variacao; CDI composto.\n")
+    print("Acoes pelo fechamento ajustado; IBOV por variacao; CDI composto.")
+    print("CADA ATIVO E COMPARADO COM O BENCHMARK DA JANELA DELE, que e o que")
+    print("a coluna 'periodo coberto' mostra -- papel novo nao disputa com CDI")
+    print("acumulado desde 2000.\n")
 
-    linhas = []
+    comparacoes = []
     for ticker in _tickers_no_banco():
-        serie = carregar_serie_ticker(ticker, inicio, fim)
-        retorno = variacao_percentual(serie)
-        if retorno is not None:
-            linhas.append((ticker, retorno, len(serie), serie[0][0], serie[-1][0]))
+        comparacao = comparar_com_benchmarks(ticker, inicio, fim)
+        if comparacao is not None:
+            comparacoes.append(comparacao)
 
-    linhas.sort(key=lambda linha: linha[1], reverse=True)
+    comparacoes.sort(key=lambda item: item["retorno"], reverse=True)
 
-    print(f"{'ativo':10s} {'rend %':>8s} {'vs CDI p.p.':>12s} {'pregoes':>8s}  periodo coberto")
-    for ticker, retorno, pregoes, primeiro, ultimo in linhas:
-        print(f"{ticker:10s} {retorno:8.2f} {retorno - cdi:12.2f} {pregoes:8d}  {primeiro} -> {ultimo}")
+    print(f"{'ativo':10s} {'rend %':>9s} {'CDI %':>9s} {'vs CDI':>9s} "
+          f"{'IBOV %':>9s} {'vs IBOV':>9s} {'pregoes':>8s}  periodo coberto")
+    for item in comparacoes:
+        cdi_do_ativo = item["cdi"]
+        ibov_do_ativo = item["ibov"]
+        texto_cdi = f"{cdi_do_ativo:9.2f}" if cdi_do_ativo is not None else f"{'-':>9s}"
+        texto_ibov = f"{ibov_do_ativo:9.2f}" if ibov_do_ativo is not None else f"{'-':>9s}"
+        contra_cdi = (f"{item['retorno'] - cdi_do_ativo:9.2f}"
+                      if cdi_do_ativo is not None else f"{'-':>9s}")
+        contra_ibov = (f"{item['retorno'] - ibov_do_ativo:9.2f}"
+                       if ibov_do_ativo is not None else f"{'-':>9s}")
+        print(f"{item['ticker']:10s} {item['retorno']:9.2f} {texto_cdi} {contra_cdi} "
+              f"{texto_ibov} {contra_ibov} {item['pregoes']:8d}  "
+              f"{item['inicio']} -> {item['fim']}")
 
-    print(f"\n{CODIGO_IBOV:10s} {ibov:8.2f} {ibov - cdi:12.2f}   <- indice")
-    print(f"{'CDI':10s} {cdi:8.2f} {0.0:12.2f}   <- referencia\n")
+    print(f"\nNa janela comum a todas as series ({inicio} a {fim}): "
+          f"IBOV {ibov:.2f}%, CDI {cdi:.2f}%.\n")
 
     print("Rendimento passado nao e previsao. Um papel acima do CDI aqui so quer")
     print("dizer que rendeu mais no periodo -- nao que vai render, e nem que o")
     print("risco dos dois seja comparavel. O CDI entregou o dele com quase certeza.")
+    print("\nCuidado com janelas diferentes: quem estreou em 2024 pegou outro")
+    print("mercado, nao so um pedaco menor do mesmo.")
     print("\nFII comparado contra Ibovespa e comparacao torta: o benchmark deles")
-    print("seria o IFIX, que o plano free da brapi nao entrega com historico.")
+    print("seria o IFIX, que nenhuma das fontes atuais entrega com historico.")
 
 
 if __name__ == "__main__":

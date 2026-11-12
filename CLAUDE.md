@@ -53,7 +53,9 @@ trade-off antes de decidir por mim.
       analise.py              carregadores do banco + `ranking_atual()` +
                               impressão do ranking. Sabe de SQLite, não de
                               fórmula
-      indices.py              benchmarks: IBOV (brapi) e Selic/CDI (BCB), mais
+      indices.py              benchmarks: IBOV (Yahoo, brapi como plano B) e
+                              Selic/CDI (BCB, consultado em blocos de 9
+                              anos), mais
                               as contas de rendimento; `python indices.py`
                               imprime a comparação ação × IBOV × CDI.
                               `selic_anual_vigente()` é a régua do P1-14
@@ -101,7 +103,9 @@ Resposta usada: `results[0]` → `regularMarketPrice`, `regularMarketVolume`,
 Mesma URL com `?range=3mo&interval=1d` → `results[0].historicalDataPrice`,
 lista de `{date, open, high, low, close, volume, adjustedClose}`. `date` é
 epoch em **segundos, na meia-noite de São Paulo** — converter com fuso
-explícito, nunca com o fuso da máquina. O Ibovespa é o símbolo `^BVSP`.
+explícito, nunca com o fuso da máquina. O Ibovespa é o símbolo `^BVSP` — o mesmo código no Yahoo, que é de onde ele
+vem desde 12/11/2026 (`indices.buscar_ibov_longo()`). A brapi ficou como
+plano B de 3 meses, e o backfill avisa na tela quando cai nela.
 Plano free: só os ranges `1d, 5d, 1mo, 3mo`, e 20 requisições por minuto.
 
 **Yahoo Finance** — série histórica longa (fonte do histórico desde 12/11/2026)
@@ -127,6 +131,10 @@ no ponto da emenda.
 com `dataInicial`/`dataFinal` em `DD/MM/AAAA`. Série 11 = Selic diária,
 12 = CDI diária. **Aberta, não pede token.** Resposta devolve `data` no
 formato brasileiro e `valor` como **string** — normalizar os dois na entrada.
+**Recusa janela de mais de 10 anos em série diária** (HTTP 406, dizendo isso
+na resposta). `indices.fatiar_janelas()` quebra em blocos de 9 anos; se um
+bloco falhar, nada é gravado — taxa diária com buraco não dá erro, dá
+rendimento menor para sempre.
 
 **BolsAI** — fundamentos
 `GET https://api.usebolsai.com/api/v1/fundamentals/{ticker}` com header
@@ -328,6 +336,15 @@ atrapalharem a tarefa atual, mas não conserte fora de hora.
   volta: em 28/10/2026, acrescentar **um único pregão** movia a WEGE3 de 81,7
   para 65,1 — 16,6 pontos num dia em que a ação subiu 3,7%. Com janela curta o
   denominador (máxima − mínima) é estreito e cada dia novo pesa demais.
+- **ISAE4 antes de 09/05/2006 é inutilizável**: desdobramento de ~1.000x que
+  o Yahoo não ajustou para trás (o papel se chamava TRPL4). O ajustado cai
+  99,98% num dia. A linha continua no banco de propósito — apagar dado por
+  parecer implausível já custou treze pregões bons neste projeto, ver
+  `data_limite_para_historico()` — e `coletor_yahoo.saltos_suspeitos()` avisa
+  a cada backfill. Para série longa desse papel, comece depois dessa data.
+  Único caso em 62 mil pregões; o IBOV está limpo.
+- **IFIX não existe com histórico em nenhuma fonte atual**, então os 3 FIIs da
+  carteira continuam comparados contra o Ibovespa, que é comparação torta.
 - Whitelist pequena para normalização relativa e PCA terem significado
   estatístico (P1-8).
 - `pausado` e `encerrar` são globais compartilhadas entre threads sem

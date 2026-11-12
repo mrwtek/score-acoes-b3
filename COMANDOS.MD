@@ -67,6 +67,10 @@ propósito e **nada** foi gravado dele — ver a armadilha do `range=max` no
 `CLAUDE.md`.
 **Variantes:** `python backfill_yahoo.py BBAS3 MXRF11` limita aos tickers
 dados; `python backfill_yahoo.py --desde 2024-01-01` encurta a janela.
+**Saltos suspeitos:** ao fim, o script lista variações diárias acima de 50%,
+que quase sempre são desdobramento ou grupamento que a fonte não ajustou. Hoje
+só a ISAE4 aparece (09/05/2006). Nada é apagado — a série antes dessa data é
+que não presta para comparar.
 
 ### `python backfill_historico.py`
 **Hoje é plano B.** Use só se o Yahoo sair do ar, e nunca num ticker que já
@@ -89,15 +93,16 @@ dá "0 novos" e não duplica nada.
 tickers, em vez da whitelist inteira.
 
 ### `python backfill_indices.py`
-**O que faz:** baixa o Ibovespa (brapi) e as séries diárias de Selic e CDI
-(Banco Central) e grava na tabela `indices`.
-**Quando rodar:** junto com o `backfill_yahoo.py`, uma vez por mês. O
-Ibovespa tem o mesmo teto de 3 meses; Selic e CDI não têm teto, a API do BCB
-é aberta e não pede token.
-**Descompasso conhecido desde 12/11/2026:** a série de preços passou a ter
-anos e a de benchmarks continua com ~3 meses, porque o Ibovespa ainda vem da
-brapi. Comparação longa contra IBOV/CDI fica limitada à janela curta até isso
-ser resolvido.
+**O que faz:** baixa o Ibovespa (Yahoo, com a brapi como plano B) e as séries
+diárias de Selic e CDI (Banco Central) e grava na tabela `indices`.
+**Quando rodar:** junto com o `backfill_yahoo.py`, uma vez por mês. Desde
+12/11/2026 o Ibovespa vem do Yahoo (`^BVSP`) e alcança 2000; se o Yahoo
+falhar, o script cai para a brapi (3 meses) e **avisa na tela** — se aparecer
+`IBOV (brapi, JANELA CURTA)`, o benchmark daquela rodada ficou curto.
+Selic e CDI vêm do BCB, que é aberto mas recusa janela de mais de 10 anos em
+série diária; o `indices.py` fatia em blocos de 9 anos e junta. Um bloco que
+falha cancela a série inteira, de propósito: taxa com buraco vira rendimento
+menor sem ninguém perceber.
 **Comportamento esperado:** ~10s. Por padrão busca as taxas desde o primeiro
 dia que existe em `cotacoes_historicas`, para o benchmark cobrir exatamente o
 período comparável. Avisa se as séries terminarem em datas diferentes — o BCB

@@ -21,14 +21,20 @@ cabecalho do coletor_yahoo.py.
 """
 import sys
 import time
+from datetime import datetime
 
 from banco import (
+    FUSO_B3,
     contar_cotacoes_historicas,
     criar_tabelas,
     normalizar_ticker,
     salvar_cotacoes_historicas,
 )
-from coletor_yahoo import INICIO_PADRAO, buscar_historico_yahoo
+from coletor_yahoo import (
+    INICIO_PADRAO,
+    buscar_historico_yahoo,
+    saltos_suspeitos,
+)
 from whitelist import get_whitelist
 
 FONTE = "yahoo"
@@ -42,6 +48,7 @@ def backfill(tickers, desde=INICIO_PADRAO):
     total_novas = 0
     total_atualizadas = 0
     falhas = []
+    suspeitos = []
 
     for posicao, ticker in enumerate(tickers):
         if posicao > 0:
@@ -75,7 +82,18 @@ def backfill(tickers, desde=INICIO_PADRAO):
         print(f"{ticker}: {len(pontos)} pregoes recebidos, {resultado.novas} novos, "
               f"{resultado.atualizadas} regravados{sufixo}")
 
-    return total_novas, total_atualizadas, falhas
+        # Evento corporativo que a fonte nao ajustou nao da erro em lugar
+        # nenhum: vira retorno de -99% no meio da serie, e tudo que cruzar
+        # aquela data passa a mentir. Avisa e segue; nada e apagado.
+        for epoch, variacao in saltos_suspeitos(pontos):
+            data = datetime.fromtimestamp(epoch, FUSO_B3).strftime("%Y-%m-%d")
+            suspeitos.append((ticker, data, variacao))
+            print(f"  AVISO: {ticker} varia {variacao * 100:+.2f}% em {data}. "
+                  f"Provavel desdobramento ou grupamento NAO ajustado pela "
+                  f"fonte -- a serie anterior a essa data nao e comparavel "
+                  f"com a de depois.")
+
+    return total_novas, total_atualizadas, falhas, suspeitos
 
 
 def imprimir_resumo():
@@ -105,11 +123,18 @@ def main():
     print("As linhas existentes destes tickers serao REGRAVADAS com os valores "
           "do Yahoo, para a serie nao misturar duas bases de ajuste.\n")
 
-    total_novas, total_atualizadas, falhas = backfill(tickers, desde)
+    total_novas, total_atualizadas, falhas, suspeitos = backfill(tickers, desde)
 
     print(f"\n{total_novas} linha(s) nova(s), {total_atualizadas} regravada(s).")
     if falhas:
         print(f"Falharam (nada gravado): {', '.join(falhas)}")
+    if suspeitos:
+        print("\nSaltos suspeitos -- a serie ANTES da data nao e comparavel "
+              "com a de depois:")
+        for ticker, data, variacao in suspeitos:
+            print(f"  {ticker:8s} {data}  {variacao * 100:+.2f}%")
+        print("Nada foi apagado. Para analisar esses papeis, comece depois "
+              "da data, ou use a janela comum do notebook.")
 
     imprimir_resumo()
 

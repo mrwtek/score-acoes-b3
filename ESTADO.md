@@ -284,6 +284,19 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **Benchmarks na mesma janela** (12/11/2026) — IBOV passou a vir do
+      Yahoo (`^BVSP`) e o SGS é consultado em blocos de 9 anos, porque recusa
+      janela maior que 10 anos em série diária. IBOV 6.656 pontos, CDI 6.745,
+      SELIC 6.746, todos desde 2000-01-03. Conferido contra a brapi nos 71
+      dias em comum: diferença máxima de 0,0001%.
+      Duas coisas quebradas apareceram só por causa da série longa:
+      o `indices.py` comparava todo ativo com o CDI da janela GLOBAL (o
+      GARE11, de 2024, disputava com o CDI acumulado desde 2000) — corrigido
+      em `comparar_com_benchmarks()`; e a **ISAE4 tem desdobramento não
+      ajustado pela fonte em 09/05/2006** (-99,98% num dia). Nada foi apagado:
+      `saltos_suspeitos()` avisa a cada backfill. É o único caso em 62 mil
+      pregões.
+
 - [x] **Série histórica longa** (tarefa nova, fora do PRD) — 12/11/2026.
       `coletor_yahoo.py` + `backfill_yahoo.py` trocam a fonte do histórico
       para o endpoint `chart` do Yahoo, porque a brapi do plano atual só
@@ -493,6 +506,15 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
   na resposta, sem erro nenhum. Use sempre `period1`/`period2` — é o que o
   `coletor_yahoo.py` faz, e ele recusa série cujo espaçamento mediano passe de
   5 dias. Ver DECISOES.md de 12/11.
+- **ISAE4 antes de 09/05/2006 não serve**: desdobramento de ~1.000x que a
+  fonte não ajustou para trás (o papel era TRPL4). A linha está no banco e o
+  backfill avisa toda vez; quem analisar série longa desse papel começa depois
+  dessa data. Único caso em 62 mil pregões.
+- **BCB (SGS)**: recusa janela de mais de 10 anos em série diária, com HTTP
+  406. O `indices.py` fatia em blocos de 9 anos e junta; se um bloco falhar,
+  **nada** é gravado, para a série não ficar com buraco silencioso.
+- **IFIX continua sem histórico** em nenhuma das fontes atuais, então metade
+  da carteira (os 3 FIIs) segue sem benchmark próprio.
 - **brapi, limite de requisições**: 20 por minuto, concorrência 1 (headers
   `ratelimit-limit` e `x-brapi-concurrency-limit`). O backfill espaça as
   chamadas em 3,5s por causa disso.

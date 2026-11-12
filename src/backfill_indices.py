@@ -1,14 +1,20 @@
 """
 Preenche a tabela `indices` com Ibovespa (brapi) e Selic/CDI (Banco Central).
 
-Como o backfill_historico.py, NAO e script de uso unico: roda junto com ele,
-uma vez por mes. O Ibovespa herda o teto de 3 meses do plano free da brapi;
-Selic e CDI nao tem teto nenhum, o SGS e aberto.
+Como o backfill_yahoo.py, NAO e script de uso unico: roda junto com ele, uma
+vez por mes.
 
-Por padrao as taxas sao buscadas desde o primeiro dia que existe em
+Desde 12/11/2026 o Ibovespa tambem vem do Yahoo (`^BVSP`), pelo mesmo motivo
+dos precos: pela brapi ele parava em 3 meses, e benchmark de 3 meses contra
+serie de anos nao compara nada. Se o Yahoo falhar, o script cai para a brapi
+e AVISA -- 3 meses e melhor que nada, desde que se saiba.
+
+Selic e CDI vem do SGS, que e aberto mas recusa janela maior que 10 anos em
+serie diaria; o indices.py fatia e remonta sozinho.
+
+Por padrao tudo e buscado desde o primeiro dia que existe em
 `cotacoes_historicas`, para o benchmark cobrir exatamente o periodo que da
-para comparar. Puxar Selic de 2010 nao ajudaria em nada sem preco de acao do
-mesmo dia do outro lado.
+para comparar.
 
 Uso:
     python backfill_indices.py              # desde o inicio da serie de precos
@@ -30,6 +36,7 @@ from indices import (
     SERIES_BCB,
     TIPOS,
     buscar_ibov,
+    buscar_ibov_longo,
     buscar_serie_bcb,
 )
 
@@ -51,15 +58,28 @@ def data_inicial_padrao():
     return inicio.strftime("%Y-%m-%d")
 
 
-def coletar_ibov():
-    pontos = buscar_ibov()
+def coletar_ibov(data_inicial):
+    """Yahoo primeiro, brapi como plano B.
+
+    A ordem importa: o Yahoo cobre a serie inteira e a brapi so 3 meses. Cair
+    para a brapi em silencio seria pior que falhar -- o banco ficaria com um
+    benchmark curto sem ninguem saber por que.
+    """
+    pontos = buscar_ibov_longo(data_inicial)
+    fonte = "Yahoo"
+
     if pontos is None:
-        print("IBOV: falhou, nada gravado.")
+        print("IBOV: o Yahoo falhou. Tentando a brapi (3 meses, teto do plano).")
+        pontos = buscar_ibov()
+        fonte = "brapi, JANELA CURTA"
+
+    if pontos is None:
+        print("IBOV: as duas fontes falharam, nada gravado.")
         return False
 
     resultado = salvar_indices(CODIGO_IBOV, TIPOS[CODIGO_IBOV], pontos)
-    print(f"IBOV: {len(pontos)} pregoes recebidos, {resultado.novas} novos no banco"
-          f"{_sufixo(resultado)}")
+    print(f"IBOV ({fonte}): {len(pontos)} pregoes recebidos, "
+          f"{resultado.novas} novos no banco{_sufixo(resultado)}")
     return True
 
 
@@ -119,10 +139,10 @@ def main():
         print(f"Data invalida: {data_inicial!r}. Use o formato AAAA-MM-DD.")
         return
 
-    print(f"Ibovespa: ultimos 3 meses (teto do plano free da brapi).")
-    print(f"Selic e CDI: desde {data_inicial}.\n")
+    print(f"Ibovespa, Selic e CDI: desde {data_inicial}.")
+    print()
 
-    ok_ibov = coletar_ibov()
+    ok_ibov = coletar_ibov(data_inicial)
     falhas = coletar_taxas(data_inicial)
 
     if not ok_ibov:

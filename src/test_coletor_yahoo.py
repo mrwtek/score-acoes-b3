@@ -311,6 +311,71 @@ def teste_22_cabecalho_nao_identifica_o_usuario():
         assert proibido not in agente, f"o User-Agent nao pode conter '{proibido}'"
 
 
+# ------------------------------------------ evento corporativo nao ajustado
+
+def teste_23_salto_de_mil_vezes_e_apontado():
+    """O caso real da ISAE4 em 09/05/2006: 5.352,80 -> 1,31 no ajustado.
+
+    Nenhuma acao cai 99,98% num dia e segue negociando normal no dia
+    seguinte. E fator de desdobramento que a fonte nao aplicou para tras.
+    """
+    pontos = [
+        {"date": epoch_de(2006, 5, 8), "close": 5352.80, "adjustedClose": 5352.80},
+        {"date": epoch_de(2006, 5, 9), "close": 5.35, "adjustedClose": 1.31},
+        {"date": epoch_de(2006, 5, 10), "close": 5.40, "adjustedClose": 1.33},
+    ]
+    achados = coletor_yahoo.saltos_suspeitos(pontos)
+    assert len(achados) == 1, f"esperava 1 salto, vieram {len(achados)}"
+    epoch, variacao = achados[0]
+    assert epoch == epoch_de(2006, 5, 9)
+    assert variacao < -0.99, f"variacao deveria ser proxima de -1, veio {variacao}"
+
+
+def teste_24_dia_de_crash_de_verdade_nao_vira_suspeita():
+    """26/10/2026 a BBAS3 caiu 29,33%. E muito, e e real -- nao pode ser
+    confundido com erro de fonte, ou a deteccao vira ruido."""
+    pontos = [
+        {"date": epoch_de(2026, 10, 23), "close": 24.72, "adjustedClose": 24.72},
+        {"date": epoch_de(2026, 10, 26), "close": 17.47, "adjustedClose": 17.47},
+    ]
+    assert coletor_yahoo.saltos_suspeitos(pontos) == []
+
+
+def teste_25_serie_limpa_nao_acusa_nada():
+    pontos = [{"date": epoch_de(2026, 7, 1) + dia * 86400,
+               "close": 10.0 + dia * 0.1, "adjustedClose": 10.0 + dia * 0.1}
+              for dia in range(30)]
+    assert coletor_yahoo.saltos_suspeitos(pontos) == []
+
+
+def teste_26_salto_para_cima_tambem_conta():
+    """Grupamento nao ajustado vai para o outro lado."""
+    pontos = [
+        {"date": epoch_de(2010, 3, 1), "close": 1.00, "adjustedClose": 1.00},
+        {"date": epoch_de(2010, 3, 2), "close": 10.00, "adjustedClose": 10.00},
+    ]
+    achados = coletor_yahoo.saltos_suspeitos(pontos)
+    assert len(achados) == 1 and achados[0][1] > 8
+
+
+def teste_27_fechamento_zero_nao_divide_por_zero():
+    pontos = [
+        {"date": epoch_de(2010, 3, 1), "close": 0.0, "adjustedClose": 0.0},
+        {"date": epoch_de(2010, 3, 2), "close": 10.0, "adjustedClose": 10.0},
+    ]
+    assert coletor_yahoo.saltos_suspeitos(pontos) == [], "base zero nao e comparavel"
+
+
+def teste_28_saltos_sao_detectados_fora_de_ordem():
+    """A lista chega ordenada da API, mas a funcao nao pode depender disso."""
+    pontos = [
+        {"date": epoch_de(2006, 5, 10), "close": 5.40, "adjustedClose": 1.33},
+        {"date": epoch_de(2006, 5, 8), "close": 5352.80, "adjustedClose": 5352.80},
+        {"date": epoch_de(2006, 5, 9), "close": 5.35, "adjustedClose": 1.31},
+    ]
+    assert len(coletor_yahoo.saltos_suspeitos(pontos)) == 1
+
+
 if __name__ == "__main__":
     testes = [valor for nome, valor in sorted(globals().items()) if nome.startswith("teste_")]
 

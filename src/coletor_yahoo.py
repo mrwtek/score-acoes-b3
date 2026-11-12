@@ -72,6 +72,12 @@ ESPACAMENTO_MAXIMO_DIAS = 5
 # podem ter mediana alta sem a serie ser agregada.
 PONTOS_MINIMOS_PARA_JULGAR = 10
 
+# Variacao diaria a partir da qual o ponto vira suspeita de evento corporativo
+# nao ajustado pela fonte. 50% num dia existe em acao real (o circuit breaker
+# da B3 para o pregao bem antes disso em papel liquido), mas e raro o bastante
+# para merecer um olhar. Ver saltos_suspeitos().
+SALTO_SUSPEITO = 0.5
+
 # O Yahoo recusa requisicao sem User-Agent de navegador. Deliberadamente
 # generico: nao identifica a maquina, o projeto nem o usuario.
 CABECALHO = {"User-Agent": "Mozilla/5.0 (compatible; analise-b3/1.0)"}
@@ -80,8 +86,14 @@ SUFIXO_B3 = ".SA"
 
 
 def simbolo_yahoo(ticker):
-    """BBAS3 -> BBAS3.SA. Idempotente: quem ja mandou com sufixo nao ganha dois."""
+    """BBAS3 -> BBAS3.SA. Idempotente: quem ja mandou com sufixo nao ganha dois.
+
+    Indice nao leva sufixo: no Yahoo o Ibovespa e `^BVSP`, e `^BVSP.SA` nao
+    existe. O `^` e o que distingue indice de papel.
+    """
     limpo = str(ticker).strip().upper()
+    if limpo.startswith("^"):
+        return limpo
     return limpo if limpo.endswith(SUFIXO_B3) else limpo + SUFIXO_B3
 
 
@@ -155,6 +167,36 @@ def _recusar_se_agregado(pontos, simbolo):
           f"{espacamento:.0f} dias entre eles (o esperado e 1). Nada foi devolvido. "
           f"Isso acontece com range=max, que o Yahoo agrega em mensal.")
     return True
+
+
+def saltos_suspeitos(pontos, limite=SALTO_SUSPEITO):
+    """Dias em que o fechamento ajustado deu um salto implausivel.
+
+    Devolve [(data_epoch, variacao)] para cada variacao acima de `limite` em
+    modulo. Serve para achar evento corporativo que a FONTE nao ajustou:
+    desdobramento, grupamento, troca de ticker.
+
+    Achado real em 12/11/2026, na primeira carga longa: a ISAE4 (ex-TRPL4)
+    cai 99,98% em 09/05/2006, de ~5.352 para 5,35. Nenhuma acao cai 99,98%
+    num dia e segue negociando normal no dia seguinte -- e um fator de 1000
+    que o Yahoo nao aplicou para tras.
+
+    NAO apaga nada, e isso e deliberado: o banco.py ja registra, em
+    data_limite_para_historico(), um dia em que treze linhas boas foram
+    apagadas por parecerem implausiveis. Aqui so se avisa; cortar a serie, se
+    for o caso, e decisao de quem olha.
+    """
+    anteriores = sorted(pontos, key=lambda ponto: ponto["date"])
+    achados = []
+    for antes, depois in zip(anteriores, anteriores[1:]):
+        base = antes.get("adjustedClose") or antes.get("close")
+        atual = depois.get("adjustedClose") or depois.get("close")
+        if not base or atual is None:
+            continue
+        variacao = atual / base - 1
+        if abs(variacao) > limite:
+            achados.append((depois["date"], variacao))
+    return achados
 
 
 def _para_epoch(data_iso, fim_do_dia=False):

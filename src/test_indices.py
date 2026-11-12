@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import banco
+import indices
 from banco import TIPO_PRECO, TIPO_TAXA_DIARIA
 from indices import (
     CODIGO_IBOV,
@@ -264,6 +265,123 @@ def teste_18_resumo_reporta_codigo_tipo_e_periodo():
         resumo = {linha[0]: linha[1:] for linha in banco.contar_indices()}
         assert resumo["IBOV"] == (TIPO_PRECO, 2, "2026-07-28", "2026-07-29")
         assert resumo["CDI"] == (TIPO_TAXA_DIARIA, 1, "2026-07-28", "2026-07-28")
+
+
+
+# ------------------------------------------- janela longa dos benchmarks (12/11/2026)
+
+def teste_19_janela_curta_nao_e_fatiada():
+    """Ate 9 anos o SGS atende numa consulta so."""
+    janelas = indices.fatiar_janelas("2024-03-05", "2026-11-12")
+    assert janelas == [("2024-03-05", "2026-11-12")]
+
+
+def teste_20_janela_longa_vira_blocos_de_nove_anos():
+    """O SGS recusa mais de 10 anos em serie diaria (HTTP 406, medido)."""
+    janelas = indices.fatiar_janelas("2000-01-03", "2026-11-12")
+    assert len(janelas) == 3, f"esperava 3 blocos, vieram {len(janelas)}"
+    assert janelas[0][0] == "2000-01-03", "o primeiro bloco comeca no inicio pedido"
+    assert janelas[-1][1] == "2026-11-12", "o ultimo bloco termina no fim pedido"
+
+
+def teste_21_blocos_nao_deixam_buraco_nem_se_sobrepoem():
+    """O erro que isso evita nao da excecao: taxa diaria vira rendimento por
+    produtorio, e um dia faltando no meio vira rendimento menor, em silencio."""
+    from datetime import datetime, timedelta
+
+    janelas = indices.fatiar_janelas("2000-01-03", "2026-11-12")
+    for (_, fim_anterior), (inicio_seguinte, _) in zip(janelas, janelas[1:]):
+        fim = datetime.strptime(fim_anterior, "%Y-%m-%d")
+        inicio = datetime.strptime(inicio_seguinte, "%Y-%m-%d")
+        assert inicio - fim == timedelta(days=1), (
+            f"bloco emendado errado: {fim_anterior} -> {inicio_seguinte}"
+        )
+
+
+def teste_22_cada_bloco_cabe_no_limite_do_sgs():
+    from datetime import datetime
+
+    for inicio, fim in indices.fatiar_janelas("2000-01-03", "2026-11-12"):
+        dias = (datetime.strptime(fim, "%Y-%m-%d")
+                - datetime.strptime(inicio, "%Y-%m-%d")).days
+        assert dias <= 3653, f"bloco {inicio}..{fim} tem {dias} dias, acima de 10 anos"
+
+
+def teste_23_fim_antes_do_inicio_devolve_nada():
+    assert indices.fatiar_janelas("2026-01-01", "2025-01-01") == []
+
+
+def teste_24_um_bloco_que_falha_derruba_a_serie_inteira():
+    """Preferir None a serie com buraco: ver a docstring de
+    _buscar_serie_bcb_fatiada()."""
+    chamadas = []
+
+    def falso_buscar(nome, inicio, fim=None):
+        chamadas.append((inicio, fim))
+        if len(chamadas) == 2:
+            return None  # o segundo bloco falha
+        return [("2010-01-04", 0.05)]
+
+    original = indices.buscar_serie_bcb
+    indices.buscar_serie_bcb = falso_buscar
+    try:
+        resultado = indices._buscar_serie_bcb_fatiada(
+            "SELIC", [("2000-01-03", "2009-01-02"), ("2009-01-03", "2018-01-02")],
+            pausa=0,
+        )
+    finally:
+        indices.buscar_serie_bcb = original
+
+    assert resultado is None, "bloco faltando nao pode virar serie parcial"
+
+
+def teste_25_blocos_sao_juntados_sem_duplicar_data():
+    def falso_buscar(nome, inicio, fim=None):
+        return [("2010-01-04", 0.05), ("2010-01-05", 0.06)]
+
+    original = indices.buscar_serie_bcb
+    indices.buscar_serie_bcb = falso_buscar
+    try:
+        resultado = indices._buscar_serie_bcb_fatiada(
+            "SELIC", [("2000-01-03", "2009-01-02"), ("2009-01-03", "2018-01-02")],
+            pausa=0,
+        )
+    finally:
+        indices.buscar_serie_bcb = original
+
+    assert resultado == [("2010-01-04", 0.05), ("2010-01-05", 0.06)], (
+        f"datas repetidas entre blocos tem que colapsar, veio {resultado}"
+    )
+
+
+def teste_26_ibov_no_yahoo_nao_leva_sufixo_sa():
+    from coletor_yahoo import simbolo_yahoo
+
+    assert simbolo_yahoo(indices.SIMBOLO_IBOV_YAHOO) == "^BVSP", (
+        "^BVSP.SA nao existe no Yahoo"
+    )
+
+
+def teste_27_ibov_longo_converte_ponto_em_par_data_valor():
+    import coletor_yahoo
+    from banco import FUSO_B3
+    from datetime import datetime as dt
+
+    epoch = int(dt(2026, 7, 28, 13, tzinfo=FUSO_B3).timestamp())
+    original = coletor_yahoo.buscar_historico_yahoo
+    coletor_yahoo.buscar_historico_yahoo = lambda *_, **__: [
+        {"date": epoch, "close": 176608.2344, "open": 1, "high": 2, "low": 0.5,
+         "volume": 10, "adjustedClose": 176608.2344},
+        {"date": epoch + 86400, "close": None},
+    ]
+    try:
+        pontos = indices.buscar_ibov_longo("2026-07-01")
+    finally:
+        coletor_yahoo.buscar_historico_yahoo = original
+
+    assert pontos == [("2026-07-28", 176608.2344)], (
+        f"ponto sem fechamento tem que sair; veio {pontos}"
+    )
 
 
 if __name__ == "__main__":
