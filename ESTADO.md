@@ -284,6 +284,23 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **ACP alinhada ao material do prof. Vitor Coscrato** (12/11/2026) — o
+      notebook de componentes principais foi reescrito seguindo o capítulo de
+      ACP de *Métodos Estatísticos Multivariados*
+      (vcoscrato.com/mem/src/02_tec_mult/01_acp): notação CP/λ/e/T, cálculo
+      por `eigh` sobre a matriz de correlação com conferência contra a SVD
+      (Prop. 4.4), escores T = XE (Def. 4.3), cargas E correlações
+      variável-componente (Prop. 4.2), análise paralela como quarto critério,
+      círculo de correlações com qualidade de representação, e as
+      conferências numéricas das Prop. 4.1 e 4.3.
+      **Corrigiu um erro de leitura:** a versão anterior dizia que o ângulo
+      entre setas no biplot aproxima correlação. O material é explícito que
+      não — no biplot as setas são autovetores ampliados e os pontos são
+      escores, em escalas diferentes. Ângulo se lê no círculo de correlações.
+      Ganho concreto da mudança: a qualidade de representação mostrou que
+      `divida_patrimonio` está mal representada no plano CP1×CP2 (0,43), ou
+      seja, o que o biplot dizia sobre ela valia pouco.
+
 - [x] **`pca_fundamentalista.ipynb`** (12/11/2026) — componentes principais
       dos indicadores da CVM, com biplot por empresa (média histórica) e por
       ticker-trimestre, scree, loadings, trajetória no tempo, silhueta e
