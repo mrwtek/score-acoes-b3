@@ -284,6 +284,18 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **`pca_fundamentalista.ipynb`** (12/11/2026) — componentes principais
+      dos indicadores da CVM, com biplot por empresa (média histórica) e por
+      ticker-trimestre, scree, loadings, trajetória no tempo, silhueta e
+      estabilidade dos eixos (bootstrap de trimestres + leave-one-company-out).
+      Dois conjuntos rodam lado a lado, porque banco não tem ROA/margens:
+      **operacional** (8 indicadores, 5 empresas, 239 trimestres) e
+      **universal** (4 indicadores, 9 empresas, 386). Nada é imputado.
+      Achado: os fundamentos separam POUCO os ativos — silhueta por empresa
+      ≈ 0, e **68% da variação de PC1 é a mesma empresa mudando no tempo**,
+      contra 32% de diferença entre empresas. PC1 (52%) é rentabilidade e
+      margem; PC2, crescimento contra margem bruta.
+
 - [x] **Notebooks ligados nas tabelas longas** (12/11/2026) — a seção de
       fundamento dos dois notebooks lia a tabela `fundamentos` (snapshot da
       BolsAI, 10 tickers × 1 trimestre). Passou a ler `fundamentos_trimestrais`
