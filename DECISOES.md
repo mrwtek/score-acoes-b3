@@ -9,6 +9,71 @@ do resultado — e vai ficar tentado a "consertar" o que já estava certo.
 
 ---
 
+## 12/11/2026 — Yahoo Finance como fonte do histórico longo
+
+**Decisão:** o histórico diário passa a vir do endpoint `chart` do Yahoo
+(`coletor_yahoo.py` + `backfill_yahoo.py`). A brapi continua sendo a fonte da
+coleta do dia a dia e dos fundamentos; só a série histórica mudou de mão.
+
+**O problema era de plano, não de código.** Medido em 12/11/2026: com
+`range=max`, a brapi devolve histórico longo para PETR4 (6.659 pregões),
+VALE3 (6.653) e ITUB4 (4.335), e responde HTTP 400 para os outros dez —
+"O range não está disponível no seu plano… plano Pro (R$ 139,99/mês)". Ou
+seja, **nenhum papel da carteira** tinha como passar de 63 pregões. Com
+63 observações não há correlação confiável, não há janela de 252 para o
+`score_reversao` e não há estimativa de volatilidade que se sustente.
+
+**As três opções e por que esta:**
+
+| opção | alcance | custo | risco |
+|---|---|---|---|
+| brapi Pro | tudo, mesma fonte | R$ 139,99/mês | nenhum técnico |
+| Yahoo chart | 26 anos | zero | endpoint sem contrato |
+| COTAHIST B3 | desde 1986, oficial | zero | **sem preço ajustado** |
+
+O COTAHIST caiu pelo ajuste: o projeto inteiro calcula retorno sobre
+`fechamento_ajustado`, e o arquivo da B3 traz preço cru — seria preciso montar
+a série de proventos para recompor, o que é um projeto em si. Entre pagar e
+aceitar um endpoint sem contrato, ficou o segundo, com a brapi mantida como
+fonte viva: se o Yahoo sair do ar, a coleta diária continua e só o backfill
+para.
+
+**Conferido antes de adotar, contra os 64 pregões que já estavam no banco:**
+fechamento e volume batem exatamente (diferença mediana 0,000%; maior desvio
+0,46% num pregão). O ajustado **não** bate — 1,07% constante no MXRF11. Não é
+erro de nenhuma das duas: o fator de ajuste depende da data de referência e de
+quais proventos cada fonte considera.
+
+**Daí a regra que vale a partir de agora: uma fonte por ticker.** Emendar
+série ajustada de duas fontes cria um degrau no ponto da emenda — um retorno
+que não existiu no mercado. Por isso a coluna `fonte` na tabela e o
+`sobrescrever=True` do backfill do Yahoo: ele não completa buracos, refaz a
+série inteira do ticker.
+
+**O erro que isso custou, registrado porque é fácil repetir.** A primeira
+execução usou `range=max`, que foi o que funcionou no teste com a brapi. O
+Yahoo aceita o parâmetro, responde HTTP 200, mantém `interval: "1d"` na
+resposta — e devolve dados **mensais**: 323 pontos de 2000 a 2026, todos em
+dia 1 do mês. 3.565 linhas mensais entraram na tabela de pregões diários sem
+nenhum erro, e dois dos dias que já existiam foram sobrescritos por barras
+mensais. Só apareceu na conferência do resultado. Restaurado do backup.
+
+A correção tem duas partes, e a segunda é a que importa: a janela passou a ser
+pedida por `period1`/`period2` (que respeitam o diário — 6.742 pregões na
+mesma BBAS3), e `_recusar_se_agregado()` agora confere o espaçamento mediano
+entre as datas antes de devolver qualquer coisa. **A lição não é "usar o
+parâmetro certo", é que resposta plausível e bem formada não é resposta
+correta.** Dado agregado entrando como dado diário não dá erro em lugar
+nenhum: vira média temporal silenciosa em todo cálculo seguinte.
+
+**Resultado:** de 832 para 61.997 linhas. Por ticker, de 64 pregões para 673
+(GARE11, o FII mais novo) a 6.742 (os papéis que existem desde 2000). O
+`score_reversao` saiu de `64/252` para `252/252` em todos — a armadilha da
+janela parcial, que fazia a WEGE3 andar 16,6 pontos num dia, deixou de
+existir.
+
+---
+
 ## 28/10/2026 — P2-1: a thread de coleta engole exceção, de propósito
 
 **Decisão:** `rodar_ciclo_protegido()` captura `Exception` em volta do ciclo

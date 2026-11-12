@@ -98,6 +98,7 @@ def criar_tabelas():
             fechamento_ajustado REAL,
             volume INTEGER,
             coletado_em TEXT NOT NULL,
+            fonte TEXT,
             UNIQUE(ticker, data)
         )
     """)
@@ -151,6 +152,13 @@ def criar_tabelas():
     _adicionar_coluna_se_faltar(cursor, "cotacoes", "data_hora_iso", "TEXT")
     _adicionar_coluna_se_faltar(cursor, "fundamentos", "data_hora_iso", "TEXT")
     _adicionar_coluna_se_faltar(cursor, "transacoes", "data_operacao_iso", "TEXT")
+    # 12/11/2026: a serie historica passou a poder vir de mais de uma fonte
+    # (brapi e Yahoo). `fonte` existe para que a mistura seja visivel, nao para
+    # ser enfeite: o fechamento ajustado de fontes diferentes tem BASE de
+    # ajuste diferente -- medido 1,07% de degrau no MXRF11 entre as duas no
+    # mesmo pregao. Serie com duas bases produz retorno falso no ponto da
+    # emenda, entao o certo e cada ticker ter uma fonte so.
+    _adicionar_coluna_se_faltar(cursor, "cotacoes_historicas", "fonte", "TEXT")
 
     conexao.commit()
     conexao.close()
@@ -243,10 +251,13 @@ def data_limite_para_historico(momento=None):
 # O que aconteceu com os pontos recebidos. `em_andamento` fica separado de
 # `descartadas` de proposito: descartar dado corrompido e ignorar o pregao de
 # hoje sao coisas diferentes, e so a primeira merece preocupacao.
-ResultadoGravacao = namedtuple("ResultadoGravacao", "novas descartadas em_andamento")
+ResultadoGravacao = namedtuple(
+    "ResultadoGravacao", "novas descartadas em_andamento atualizadas"
+)
+ResultadoGravacao.__new__.__defaults__ = (0,)
 
 
-def salvar_cotacoes_historicas(ticker, pontos):
+def salvar_cotacoes_historicas(ticker, pontos, fonte=None, sobrescrever=False):
     """Grava a serie diaria de um ticker e devolve um ResultadoGravacao.
 
     `pontos` e a lista de dicionarios que a brapi devolve em
@@ -261,6 +272,12 @@ def salvar_cotacoes_historicas(ticker, pontos):
     barra ainda muda e o INSERT OR IGNORE congelaria um valor parcial. Depois
     do fechamento ela entra normalmente. Ver data_limite_para_historico(), que
     documenta o erro que essa regra ja causou.
+
+    `fonte` fica gravada na linha ('brapi', 'yahoo'). `sobrescrever=True` troca
+    o INSERT OR IGNORE por um UPSERT, e so deve ser usado quando a intencao e
+    REFAZER a serie a partir de uma fonte unica: o fechamento ajustado de duas
+    fontes tem base de ajuste diferente, e emendar as duas cria um degrau que
+    nao existiu no mercado. Por isso o padrao continua sendo nao sobrescrever.
     """
     ticker = normalizar_ticker(ticker)
     conexao = sqlite3.connect(CAMINHO_BANCO)
@@ -268,9 +285,13 @@ def salvar_cotacoes_historicas(ticker, pontos):
     agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     limite = data_limite_para_historico()
 
-    antes = conexao.total_changes
+    cursor.execute("SELECT data FROM cotacoes_historicas WHERE ticker = ?", (ticker,))
+    ja_existiam = {linha[0] for linha in cursor.fetchall()}
+
     descartadas = 0
     em_andamento = 0
+    novas = 0
+    atualizadas = 0
 
     for ponto in pontos:
         data_iso = _data_do_ponto(ponto)
@@ -282,13 +303,10 @@ def salvar_cotacoes_historicas(ticker, pontos):
             em_andamento += 1
             continue
 
-        cursor.execute("""
-            INSERT OR IGNORE INTO cotacoes_historicas (
-                ticker, data, abertura, maxima, minima,
-                fechamento, fechamento_ajustado, volume, coletado_em
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
+        if data_iso in ja_existiam and not sobrescrever:
+            continue
+
+        valores = (
             ticker,
             data_iso,
             ponto.get("open"),
@@ -301,12 +319,44 @@ def salvar_cotacoes_historicas(ticker, pontos):
             ponto.get("adjustedClose"),
             ponto.get("volume"),
             agora,
-        ))
+            fonte,
+        )
+
+        if sobrescrever:
+            cursor.execute("""
+                INSERT INTO cotacoes_historicas (
+                    ticker, data, abertura, maxima, minima,
+                    fechamento, fechamento_ajustado, volume, coletado_em, fonte
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(ticker, data) DO UPDATE SET
+                    abertura = excluded.abertura,
+                    maxima = excluded.maxima,
+                    minima = excluded.minima,
+                    fechamento = excluded.fechamento,
+                    fechamento_ajustado = excluded.fechamento_ajustado,
+                    volume = excluded.volume,
+                    coletado_em = excluded.coletado_em,
+                    fonte = excluded.fonte
+            """, valores)
+        else:
+            cursor.execute("""
+                INSERT OR IGNORE INTO cotacoes_historicas (
+                    ticker, data, abertura, maxima, minima,
+                    fechamento, fechamento_ajustado, volume, coletado_em, fonte
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, valores)
+
+        if data_iso in ja_existiam:
+            atualizadas += 1
+        else:
+            novas += 1
+            ja_existiam.add(data_iso)
 
     conexao.commit()
-    novas = conexao.total_changes - antes
     conexao.close()
-    return ResultadoGravacao(novas, descartadas, em_andamento)
+    return ResultadoGravacao(novas, descartadas, em_andamento, atualizadas)
 
 
 def _data_do_ponto(ponto):

@@ -284,6 +284,22 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **Série histórica longa** (tarefa nova, fora do PRD) — 12/11/2026.
+      `coletor_yahoo.py` + `backfill_yahoo.py` trocam a fonte do histórico
+      para o endpoint `chart` do Yahoo, porque a brapi do plano atual só
+      libera histórico longo para PETR4, VALE3 e ITUB4. Coluna `fonte` em
+      `cotacoes_historicas`, gravação com `sobrescrever=True` (fonte única por
+      ticker) e `test_coletor_yahoo.py` com 22 testes.
+      **De 832 para 61.997 linhas**: de 673 pregões (GARE11) a 6.742 (papéis
+      que existem desde 2000). Conferido contra os 64 pregões que já estavam
+      no banco — fechamento e volume idênticos (diferença mediana 0,000%).
+      **O `score_reversao` passou de `64/252` para `252/252` em todos**, o que
+      fecha a armadilha da janela parcial.
+      Houve um erro no caminho, documentado no DECISOES.md: `range=max`
+      devolve série mensal sem avisar, 3.565 linhas mensais entraram na tabela
+      de pregões diários e foram restauradas do backup. A defesa ficou no
+      código (`_recusar_se_agregado()`), não só na documentação.
+
 ### Limpeza de 26/10/2026 (ao retomar o projeto)
 Três coisas estavam fora do lugar depois de ~7 semanas parado:
 - `ESTADO.md` no disco tinha regredido para a versão de 02/09; restaurado da
@@ -454,7 +470,8 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
 - **Q8** — com que frequência revisar as faixas absolutas conforme Selic e
   inflação? Qual o gatilho?
 - **Q9** — vale adicionar momentum 6–12m, dado que o `score_reversao` aposta
-  na direção oposta? Depende de série de preço mais longa.
+  na direção oposta? **Deixou de estar bloqueada em 12/11/2026**: a série
+  agora tem de 673 a 6.742 pregões por ticker, então dá para medir.
 
 ---
 
@@ -465,12 +482,17 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
   com "token não fornecido", verificar o plano antes de suspeitar do código.
 - **BolsAI**: cota diária limitada no plano free. Fundamentos são coletados uma
   vez por dia por ticker justamente por isso.
-- **brapi, histórico**: o plano `free` só aceita os ranges `1d, 5d, 1mo, 3mo`.
-  De `6mo` para cima exige o plano Pro (R$ 139,99/mês, valor informado pela
-  própria API na resposta 400). Logo o teto é 63 pregões por chamada, e a
-  janela desliza: em 26/10/2026 o alcance começava em 28/07/2026. **O que
-  passar da janela sem ter sido coletado é perda permanente neste plano** —
-  por isso `backfill_historico.py` precisa rodar de tempos em tempos.
+- **brapi, histórico**: o plano contratado só aceita `1d, 5d, 1mo, 3mo` para
+  quase todo ticker. Exceção medida em 12/11/2026: PETR4, VALE3 e ITUB4
+  aceitam `max` (6.659, 6.653 e 4.335 pregões); os outros dez da whitelist
+  respondem HTTP 400 apontando o plano Pro (R$ 139,99/mês, valor informado
+  pela própria API). **Resolvido em 12/11/2026 trocando a fonte do histórico
+  para o Yahoo** (`backfill_yahoo.py`); a brapi segue como fonte da coleta
+  diária e dos fundamentos.
+- **Yahoo, histórico**: `range=max` devolve série MENSAL com `interval: "1d"`
+  na resposta, sem erro nenhum. Use sempre `period1`/`period2` — é o que o
+  `coletor_yahoo.py` faz, e ele recusa série cujo espaçamento mediano passe de
+  5 dias. Ver DECISOES.md de 12/11.
 - **brapi, limite de requisições**: 20 por minuto, concorrência 1 (headers
   `ratelimit-limit` e `x-brapi-concurrency-limit`). O backfill espaça as
   chamadas em 3,5s por causa disso.
@@ -487,10 +509,13 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
 - Rodar coleta: `python src/main.py` → `checknow` força uma coleta
 - Registrar operações: `python src/gerenciar_posicoes.py`
 - Ver ranking: `python src/analise.py`
-- **Estender a série histórica: `cd src && python backfill_historico.py` e
-  depois `python backfill_indices.py`.** Rodar os dois uma vez por mês. Juntos
-  levam ~1 min, não duplicam nada se rodarem de novo, e são o que impede a
-  série de ficar presa nos 3 meses da janela da brapi.
+- **Estender a série histórica: `cd src && python backfill_yahoo.py` e depois
+  `python backfill_indices.py`.** Rodar uma vez por mês. O do Yahoo REGRAVA as
+  linhas dos tickers pedidos (fonte única por ticker, ver DECISOES.md de
+  12/11) e leva ~40s para a whitelist inteira.
+  O `backfill_historico.py` (brapi) continua funcionando e não foi removido,
+  mas hoje só alcança 3 meses: use-o apenas como plano B se o Yahoo sair do
+  ar, e nunca no mesmo ticker que já veio do Yahoo.
 - Ver o que rendeu mais até agora: `cd src && python indices.py`
 - Backup manual antes de mexer em schema (o automático tem throttle diário e
   pode já ter sido "gasto" hoje):

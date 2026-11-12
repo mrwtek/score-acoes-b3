@@ -48,7 +48,30 @@ registrada ainda" — normal se a carteira estiver vazia.
 
 ---
 
+### `python backfill_yahoo.py`
+**O que faz:** baixa do Yahoo Finance a série diária completa de cada ticker
+da whitelist (desde 2000, ou desde a estreia do papel) e grava em
+`cotacoes_historicas` com `fonte = 'yahoo'`.
+**Quando rodar:** uma vez por mês, no lugar do `backfill_historico.py`. É o
+comando que estende a série de verdade — a brapi do plano atual só alcança 3
+meses para quase todo ticker.
+**ATENÇÃO:** ele **regrava** as linhas dos tickers pedidos, de propósito. O
+fechamento ajustado de fontes diferentes tem base diferente (1,07% de degrau
+medido no MXRF11), então cada ticker tem que ter uma fonte só. Não é bug nem
+desperdício: é o que impede um retorno inventado no ponto da emenda.
+**Comportamento esperado:** ~40s com 13 tickers (pausa de 2s). Imprime quantos
+pregões vieram, quantos eram novos e quantos foram regravados, depois a tabela
+de período por ticker. Rodar de novo é seguro.
+Se algum ticker sair com "a serie nao e diaria", a chamada foi recusada de
+propósito e **nada** foi gravado dele — ver a armadilha do `range=max` no
+`CLAUDE.md`.
+**Variantes:** `python backfill_yahoo.py BBAS3 MXRF11` limita aos tickers
+dados; `python backfill_yahoo.py --desde 2024-01-01` encurta a janela.
+
 ### `python backfill_historico.py`
+**Hoje é plano B.** Use só se o Yahoo sair do ar, e nunca num ticker que já
+veio do Yahoo (misturar as duas fontes no mesmo ticker é o que a coluna
+`fonte` existe para evitar).
 **O que faz:** baixa da brapi os últimos 3 meses de pregões de cada ticker da
 whitelist e grava em `cotacoes_historicas` (um ponto por dia, com OHLC e
 fechamento ajustado).
@@ -68,9 +91,13 @@ tickers, em vez da whitelist inteira.
 ### `python backfill_indices.py`
 **O que faz:** baixa o Ibovespa (brapi) e as séries diárias de Selic e CDI
 (Banco Central) e grava na tabela `indices`.
-**Quando rodar:** junto com o `backfill_historico.py`, uma vez por mês. O
+**Quando rodar:** junto com o `backfill_yahoo.py`, uma vez por mês. O
 Ibovespa tem o mesmo teto de 3 meses; Selic e CDI não têm teto, a API do BCB
 é aberta e não pede token.
+**Descompasso conhecido desde 12/11/2026:** a série de preços passou a ter
+anos e a de benchmarks continua com ~3 meses, porque o Ibovespa ainda vem da
+brapi. Comparação longa contra IBOV/CDI fica limitada à janela curta até isso
+ser resolvido.
 **Comportamento esperado:** ~10s. Por padrão busca as taxas desde o primeiro
 dia que existe em `cotacoes_historicas`, para o benchmark cobrir exatamente o
 período comparável. Avisa se as séries terminarem em datas diferentes — o BCB

@@ -31,6 +31,11 @@ trade-off antes de decidir por mim.
       config.py               tokens via .env; falha imediata se faltar token
       whitelist.py            universo = WHITELIST_BASE ∪ tickers em carteira
       coletor.py              chamadas às duas APIs
+      coletor_yahoo.py        terceira fonte: série histórica diária do Yahoo.
+                              Devolve ponto no MESMO formato da brapi, para
+                              reusar salvar_cotacoes_historicas(). Pede a
+                              janela por period1/period2 e recusa série
+                              agregada — ver a armadilha do range=max
       banco.py                SQLite: criar_tabelas, salvar/registrar
       main.py                 loop de coleta em thread + CLI
       gerenciar_posicoes.py   CLI de carteira (buy/sell/show)
@@ -58,8 +63,12 @@ trade-off antes de decidir por mim.
                               existe no banco. `f_referencia` também é append:
                               uma linha por dia com a régua macro daquele
                               snapshot (Selic do prêmio, inflação do deflator)
-      backfill_historico.py   backfill de preços diários da brapi; NÃO é de uso
-                              único — roda uma vez por mês para estender a série
+      backfill_historico.py   backfill de preços diários da brapi. Hoje é
+                              PLANO B: o plano só alcança 3 meses, e quem
+                              estende a série é o backfill_yahoo.py
+      backfill_yahoo.py       backfill da série longa (Yahoo). REGRAVA as
+                              linhas do ticker: fonte única por ticker, senão
+                              o ajustado fica com duas bases
       backfill_indices.py     idem, para IBOV, Selic e CDI
       backfill_transacoes.py  script de uso único, já executado
       migrar_datas_iso.py     script de uso único, já executado
@@ -94,6 +103,24 @@ lista de `{date, open, high, low, close, volume, adjustedClose}`. `date` é
 epoch em **segundos, na meia-noite de São Paulo** — converter com fuso
 explícito, nunca com o fuso da máquina. O Ibovespa é o símbolo `^BVSP`.
 Plano free: só os ranges `1d, 5d, 1mo, 3mo`, e 20 requisições por minuto.
+
+**Yahoo Finance** — série histórica longa (fonte do histórico desde 12/11/2026)
+`GET https://query1.finance.yahoo.com/v8/finance/chart/{ticker}.SA`
+com `period1`/`period2` (epoch, segundos) e `interval=1d`. **Aberta, não pede
+token**, mas exige `User-Agent` de navegador. Resposta usada:
+`chart.result[0].timestamp` + `indicators.quote[0]` (open/high/low/close/volume)
++ `indicators.adjclose[0].adjclose`.
+
+**NUNCA use `range=max` aqui.** O Yahoo responde HTTP 200, mantém
+`interval: "1d"` e devolve dados MENSAIS — um ponto por mês, todos em dia 1.
+Em 12/11/2026 isso meteu 3.565 linhas mensais na tabela de pregões diários sem
+nenhum erro. `coletor_yahoo` pede por data e recusa série cujo espaçamento
+mediano passe de 5 dias.
+
+O ticker leva sufixo `.SA` na chamada e é gravado **sem** ele no banco.
+O ajustado do Yahoo tem base diferente do da brapi (medido: 1,07% no MXRF11),
+então **cada ticker tem uma fonte só** — emendar as duas inventa um retorno
+no ponto da emenda.
 
 **Banco Central (SGS)** — Selic e CDI
 `GET https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados?formato=json`
@@ -136,7 +163,7 @@ antes do código.
 
     cotacoes_historicas(id, ticker, data, abertura, maxima, minima,
                         fechamento, fechamento_ajustado, volume, coletado_em,
-                        UNIQUE(ticker, data))
+                        fonte, UNIQUE(ticker, data))
         um ponto por pregão, vindo do histórico da brapi. Tabela nova, então
         `data` é só ISO (`YYYY-MM-DD`) — não herda a convivência de dois
         formatos. **Para retorno e série temporal, use esta tabela, não
@@ -147,6 +174,12 @@ antes do código.
         +46,34% pelo ajustado contra +42,39% pelo cru no mesmo período.
         **O pregão do dia corrente nunca é gravado aqui** — a barra ainda está
         se formando e o `INSERT OR IGNORE` congelaria o valor errado.
+        `fonte` diz de onde a linha veio ('yahoo' hoje em toda a tabela,
+        'brapi' no que for completado por lá). Não é enfeite: serve para
+        garantir fonte única por ticker, porque o ajustado de fontes
+        diferentes tem base diferente. `salvar_cotacoes_historicas()` aceita
+        `sobrescrever=True` para refazer a série de um ticker; o padrão
+        continua sendo INSERT OR IGNORE.
 
     teses(id, ticker, data_abertura, preco_abertura, premissa, criterio,
           horizonte_dias, score_abertura, status, data_encerramento,
@@ -289,14 +322,12 @@ atrapalharem a tarefa atual, mas não conserte fora de hora.
   protege o valuation de outlier é `LIMITE_YIELD` / `LIMITE_BOOK_TO_MARKET`,
   que cortam antes. A winsorização é a segunda linha e só passa a valer de
   verdade com a whitelist maior (P1-8). Coberto pelo `teste_35`.
-- `score_reversao` com janela parcial ainda é frágil: hoje são 64 de 252
-  pregões, e quem está na mínima tira exatamente 100. A janela e o mínimo já
-  são explícitos (P1-3 feito) e o ranking mostra `64/252`, mas só o tempo
-  enche a janela.
-  **Medido em 28/10/2026:** acrescentar **um único pregão** (o de 27/10) moveu
-  a WEGE3 de 81,7 para 65,1 — 16,6 pontos num dia em que a ação subiu 3,7%.
-  Com a janela curta, o denominador (máxima − mínima) é estreito, então cada
-  dia novo pesa muito. Não é bug; é o que "64 de 252" quer dizer.
+- ~~`score_reversao` com janela parcial~~ **FECHADA em 12/11/2026.** A troca
+  da fonte do histórico para o Yahoo levou todos os tickers a `252/252`.
+  Fica o registro do que a janela curta fazia, porque é o tipo de erro que
+  volta: em 28/10/2026, acrescentar **um único pregão** movia a WEGE3 de 81,7
+  para 65,1 — 16,6 pontos num dia em que a ação subiu 3,7%. Com janela curta o
+  denominador (máxima − mínima) é estreito e cada dia novo pesa demais.
 - Whitelist pequena para normalização relativa e PCA terem significado
   estatístico (P1-8).
 - `pausado` e `encerrar` são globais compartilhadas entre threads sem
