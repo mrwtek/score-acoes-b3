@@ -284,7 +284,7 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
-- [x] **ACP alinhada ao material do prof. Vitor Coscrato** (12/11/2026) — o
+- [x] **ACP alinhada ao material do prof. Victor Coscrato** (12/11/2026) — o
       notebook de componentes principais foi reescrito seguindo o capítulo de
       ACP de *Métodos Estatísticos Multivariados*
       (vcoscrato.com/mem/src/02_tec_mult/01_acp): notação CP/λ/e/T, cálculo
