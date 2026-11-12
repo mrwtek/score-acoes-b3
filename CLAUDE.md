@@ -48,6 +48,14 @@ trade-off antes de decidir por mim.
                               nota); avisa incoerência sem remover
       setores.py              setor por ticker e quais indicadores não se
                               aplicam a cada setor. Só responde, não pontua
+      empresas.py             ticker → CD_CVM. Mapa explícito, porque o
+                              cadastro da CVM não tem código de negociação
+      cvm.py                  demonstrações históricas da CVM (ITR/DFP).
+                              Cuida de acumulado vs trimestre, VERSAO,
+                              ESCALA_MOEDA e do 4T derivado do anual
+      indicadores_historicos.py
+                              ROE, margens e dívida/PL em 12 meses móveis,
+                              calculados sobre o que o cvm.py gravou. Só lê
       teses.py                diário de teses: registra o que você achou, com
                               prazo e critério, e confere contra IBOV e CDI
       analise.py              carregadores do banco + `ranking_atual()` +
@@ -72,6 +80,8 @@ trade-off antes de decidir por mim.
                               linhas do ticker: fonte única por ticker, senão
                               o ajustado fica com duas bases
       backfill_indices.py     idem, para IBOV, Selic e CDI
+      backfill_cvm.py         carrega as demonstrações da CVM; roda a cada
+                              temporada de balanço (4x por ano)
       backfill_transacoes.py  script de uso único, já executado
       migrar_datas_iso.py     script de uso único, já executado
       sonda_bolsai.py         sonda manual da API BolsAI; toca a rede e gasta
@@ -136,6 +146,31 @@ na resposta). `indices.fatiar_janelas()` quebra em blocos de 9 anos; se um
 bloco falhar, nada é gravado — taxa diária com buraco não dá erro, dá
 rendimento menor para sempre.
 
+**CVM (dados abertos)** — demonstrações históricas, desde 2011
+`GET https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/itr_cia_aberta_{ano}.zip`
+e o mesmo caminho com `DFP` para o anual. **Aberto, sem token e sem cota.**
+ZIP com vários CSV em `;` e latin-1; usamos `DRE_con`, `BPA_con` e `BPP_con`
+(consolidado, não individual).
+
+Seis armadilhas, todas silenciosas — ver `cvm.py` e o DECISOES.md de 12/11:
+- a DRE do ITR traz **acumulado e trimestre isolado na mesma data**
+  (293,2 bi contra 169,5 bi na PETR4 em 2026-06-30);
+- **o balanço não tem `DT_INI_EXERC`**: é saldo, não fluxo;
+- `VERSAO` existe porque a companhia republica — vale a maior;
+- `ESCALA_MOEDA` é MIL para quase todos e UNIDADE para nove companhias;
+- **o patrimônio líquido muda de código conforme o plano**: 2.03 em empresa
+  comum, 2.07 em instituição financeira — onde 2.03 é "Provisões". No BBAS3
+  isso é a diferença entre R$ 191 bi e R$ 40 bi, e entre ROE de 6,6% e 38%;
+- **o lucro líquido também**: 3.11 na PETR4 e no BBAS3, 3.09 no ITUB4 (que
+  não tem 3.11), sendo que no BBAS3 a 3.09 é "antes das participações".
+
+As duas últimas são achadas pela DESCRIÇÃO da conta, não pelo código. Se
+precisar mexer nisso, confira o resultado contra o ROE da BolsAI antes de
+aceitar: foi essa conferência que pegou as duas.
+
+O join com o resto do projeto é por `CD_CVM`, mapeado em `empresas.py`.
+FII não publica ITR/DFP — publica informe mensal, que ainda não é lido.
+
 **BolsAI** — fundamentos
 `GET https://api.usebolsai.com/api/v1/fundamentals/{ticker}` com header
 `X-API-Key: BOLSAI_TOKEN`
@@ -188,6 +223,21 @@ antes do código.
         diferentes tem base diferente. `salvar_cotacoes_historicas()` aceita
         `sobrescrever=True` para refazer a série de um ticker; o padrão
         continua sendo INSERT OR IGNORE.
+
+    fundamentos_trimestrais(id, ticker, cd_cvm, data_fim, periodo_meses,
+                            tipo, receita, resultado_bruto, ebit,
+                            lucro_liquido, ativo_total, patrimonio_liquido,
+                            divida_curto_prazo, divida_longo_prazo,
+                            coletado_em, UNIQUE(ticker, data_fim))
+        a SÉRIE de fundamento, uma linha por trimestre fechado, em reais.
+        Não substitui `fundamentos`: lá mora o indicador pronto da BolsAI,
+        que descreve sempre o último balanço. Aqui ficam os números brutos,
+        porque indicador depende de convenção e balanço não.
+        `periodo_meses` é sempre 3 — a CVM publica acumulado junto, e ele
+        não entra. `tipo` distingue 'ITR' de 'DFP-4T', que é o quarto
+        trimestre derivado (ano cheio menos os nove meses do 3T).
+        Gravação é UPSERT, não INSERT OR IGNORE: aqui o passado MUDA, porque
+        a companhia republica demonstração.
 
     teses(id, ticker, data_abertura, preco_abertura, premissa, criterio,
           horizonte_dias, score_abertura, status, data_encerramento,

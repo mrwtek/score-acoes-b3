@@ -19,3 +19,6 @@ Power BI/.PBIP/**/.pbi/localSettings.json
 
 # documento interno: material de carreira, nao vai para o repositorio
 docs/RESUMO_PROJETO.md
+
+# cache dos ZIPs da CVM: dezenas de MB por ano, baixaveis de novo a qualquer hora
+data/cvm_cache/

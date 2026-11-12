@@ -284,6 +284,19 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **Histórico fundamentalista da CVM** (12/11/2026) — `cvm.py` lê os
+      arquivos ITR e DFP (dados abertos, sem token e sem cota),
+      `empresas.py` mapeia ticker→CD_CVM, `backfill_cvm.py` carrega e
+      `indicadores_historicos.py` deriva ROE, margens e dívida/PL em 12 meses
+      móveis. Tabela nova `fundamentos_trimestrais`, com `test_cvm.py`
+      (24 testes). Aferido contra a BolsAI: ROE da PETR4 deu 27,76% pela CVM
+      contra 27,73% do snapshot.
+      Quatro armadilhas dos arquivos estão tratadas e testadas: acumulado vs
+      trimestre isolado na mesma data, balanço sem período, `VERSAO`
+      (republicação) e `ESCALA_MOEDA`. Detalhe no DECISOES.md de 12/11.
+      **Os 3 FIIs ficaram de fora** — não publicam ITR/DFP; o informe mensal
+      deles é a próxima etapa.
+
 - [x] **Benchmarks na mesma janela** (12/11/2026) — IBOV passou a vir do
       Yahoo (`^BVSP`) e o SGS é consultado em blocos de 9 anos, porque recusa
       janela maior que 10 anos em série diária. IBOV 6.656 pontos, CDI 6.745,
@@ -515,6 +528,14 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
   **nada** é gravado, para a série não ficar com buraco silencioso.
 - **IFIX continua sem histórico** em nenhuma das fontes atuais, então metade
   da carteira (os 3 FIIs) segue sem benchmark próprio.
+- **brapi, módulos financeiros**: `incomeStatementHistoryQuarterly` e
+  `balanceSheetHistoryQuarterly` entregam 63 e 64 trimestres, mas só para
+  PETR4, VALE3 e ITUB4 neste plano; os demais respondem HTTP 403. Mesma
+  fronteira do histórico de preços. Por isso o fundamento histórico vem da
+  CVM.
+- **CVM, cobertura**: ITR/DFP só existem para companhia aberta. FII publica
+  informe mensal em outro conjunto de dados, então BTCI11, GARE11 e MXRF11
+  não têm fundamento histórico ainda.
 - **brapi, limite de requisições**: 20 por minuto, concorrência 1 (headers
   `ratelimit-limit` e `x-brapi-concurrency-limit`). O backfill espaça as
   chamadas em 3,5s por causa disso.

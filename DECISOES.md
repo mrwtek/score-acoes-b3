@@ -9,6 +9,103 @@ do resultado — e vai ficar tentado a "consertar" o que já estava certo.
 
 ---
 
+## 12/11/2026 — histórico fundamentalista direto da CVM
+
+**Decisão:** a série trimestral de fundamento passa a vir dos arquivos ITR e
+DFP da CVM (`cvm.py`, `backfill_cvm.py`), com os números brutos gravados em
+`fundamentos_trimestrais` e os indicadores derivados em
+`indicadores_historicos.py`. A BolsAI continua alimentando o snapshot diário.
+
+**O problema:** a BolsAI entrega o indicador do último balanço e nada mais.
+São 90 registros de fundamento no banco descrevendo **um** trimestre — o P/L
+muda porque o preço muda, e o ROE se mexeu uma única vez em dois meses. Sem
+série não dá para perguntar se margem caindo antecipa preço caindo, nem para
+medir CAGR sobre número próprio.
+
+**As quatro opções, medidas em 12/11/2026:**
+
+| opção | alcance | custo | cobre FII |
+|---|---|---|---|
+| CVM ITR/DFP | 2011→hoje, toda companhia aberta | zero | sim (informe próprio) |
+| brapi Pro | 63 trimestres prontos | R$ 139,99/mês | não |
+| Yahoo timeseries | 5 trimestres, 4 anos | zero | não |
+| esperar a BolsAI acumular | 4 pontos por ano | zero | não |
+
+A brapi entrega 63 trimestres já normalizados — mas só para PETR4, VALE3 e
+ITUB4 neste plano; os outros dez dão HTTP 403 nos módulos financeiros. O
+Yahoo é raso demais para série. A CVM é a fonte primária de onde as outras
+tiram, cobre as 2.680 companhias do cadastro e ainda resolve de quebra o
+P1-8: cross-section fundamentalista deixa de ter n = 10.
+
+**O preço é a complexidade dos arquivos, e ela é real.** Quatro armadilhas,
+todas silenciosas — o número sai plausível e ninguém percebe:
+
+1. **A DRE do ITR traz dois períodos na mesma data de referência**: o
+   acumulado do exercício (01/01→30/06) e o trimestre isolado (01/04→30/06).
+   Medido na PETR4: 293,2 bi contra 169,5 bi. Pegar a primeira linha infla a
+   receita em 73%. Daí `_periodo_em_meses()`, e daí ele ser testado.
+2. **O balanço não tem `DT_INI_EXERC`** — é saldo numa data, não fluxo. Tratar
+   igual à DRE dá KeyError, o que pelo menos é barulhento; tratar igual na
+   soma de 12 meses daria patrimônio líquido quadruplicado, que não é.
+3. **`VERSAO`**: a companhia republica demonstração. Vale a maior versão de
+   cada (companhia, data). Por isso a gravação é UPSERT e não INSERT OR
+   IGNORE — ao contrário do preço, aqui o passado muda.
+4. **`ESCALA_MOEDA`** é MIL para quase todos e UNIDADE para nove companhias.
+   Ignorar erra por mil vezes, e um número mil vezes maior ainda parece um
+   número.
+
+**O 4º trimestre não existe no ITR** — a companhia entrega o DFP anual no
+lugar. É derivado: ano cheio menos os nove meses acumulados do 3T. Quando
+falta uma das pontas, `trimestre_do_quarto()` devolve None em vez de
+improvisar, e a linha fica marcada como `DFP-4T` no banco.
+
+**O mapa ticker→CD_CVM é explícito** (`empresas.py`), pela mesma razão do
+`setores.py`: o cadastro da CVM não tem código de negociação, e casar por
+nome parecido funciona até o dia em que "BRADESCO" casa com a Bradesco
+Leasing em vez do banco.
+
+**A aferição contra a BolsAI encontrou dois erros meus, e é por isso que ela
+existe.** Rodar o ROE dos dez tickers lado a lado com o snapshot mostrou sete
+acordos na primeira casa decimal e três discordâncias gritantes — todas em
+financeira:
+
+**1. O patrimônio líquido não tem código fixo.** Em empresa não-financeira é
+a conta 2.03; em instituição financeira, 2.03 é **"Provisões"** e o PL é a
+2.07. Medido no BBAS3 em 2026-06-30: 2.03 = R$ 40 bi, 2.07 = R$ 191 bi. Eu
+estava dividindo o lucro pelas provisões, e o ROE saía 38% onde a BolsAI
+dizia 6,6%. O número não parecia absurdo — era só um banco muito rentável.
+
+**2. O lucro líquido também não tem código fixo.** PETR4 e BBAS3 usam a 3.11;
+o ITUB4 usa a **3.09** e não tem 3.11. Pior: no BBAS3 a 3.09 existe e é outra
+coisa ("antes das Participações e Contribuições Estatutárias"). Casar por
+código errava dos dois lados — o Itaú ficava com lucro nulo em todos os 60
+trimestres, e o BB pegaria o lucro antes das participações.
+
+As duas contas passaram a ser achadas pela **descrição**, que é estável entre
+os planos, com o código servindo só de desempate. Depois disso a diferença
+mediana de ROE contra a BolsAI caiu de 0,84 p.p. para **0,25 p.p.**, com
+PETR4 em 0,03 e BBDC4 em 0,05.
+
+**O que sobrou de diferença não é erro.** O BBSE3 aparentava 16 p.p. de
+distância até eu reparar que estava comparando datas diferentes: na mesma
+data (2026-06-30) o cálculo dá 84,38% e a BolsAI diz 84,38%. A BB Seguridade
+distribui quase todo o lucro a cada semestre, então o PL oscila entre 10,4 e
+13,5 bi de um trimestre para o outro — e com o lucro estável em 9,2 bi, o ROE
+balança entre 68% e 87% conforme o trimestre que se olha. Nenhum dos dois
+números está errado; eles respondem perguntas em datas diferentes.
+
+**A lição que fica para o resto do projeto:** aferir contra uma segunda fonte
+não é burocracia de qualidade. Os dois erros produziam números plausíveis,
+não davam exceção, e nenhum teste de dado sintético os pegaria — eu escrevi
+os sintéticos com o plano de contas que eu achava que existia.
+
+**Fica de fora, por ora:** os três FIIs. Fundo imobiliário não publica
+ITR/DFP de companhia e sim informe mensal, que é outro conjunto de dados
+(`dados.cvm.gov.br/dados/FII/DOC/INF_MENSAL/`, 1,3 MB por ano, já verificado
+que existe). É a próxima etapa natural.
+
+---
+
 ## 12/11/2026 — benchmarks na mesma janela dos preços, e o que isso revelou
 
 **Decisão:** o Ibovespa passa a vir do Yahoo (`^BVSP`) junto com os preços, e

@@ -122,6 +122,40 @@ def criar_tabelas():
         )
     """)
 
+    # Fundamento TRIMESTRAL, direto das demonstracoes da CVM (ITR/DFP).
+    #
+    # Nao substitui a tabela `fundamentos`, substitui o que ela nao tem: la
+    # mora o indicador pronto da BolsAI, que descreve sempre o ultimo balanco
+    # -- 90 registros no banco e um unico trimestre descrito. Aqui mora a
+    # SERIE, uma linha por trimestre fechado, com os numeros brutos.
+    #
+    # Guardar conta bruta em vez de indicador calculado e deliberado: ROE e
+    # margem dependem de convencao (12 meses ou trimestre anualizado, PL do
+    # fim ou medio), e convencao muda. Numero de balanco nao muda.
+    #
+    # `periodo_meses` existe porque a CVM publica acumulado e trimestre
+    # isolado lado a lado; aqui so entra isolado (3 meses). Ver cvm.py.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS fundamentos_trimestrais (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticker TEXT NOT NULL,
+            cd_cvm INTEGER NOT NULL,
+            data_fim TEXT NOT NULL,
+            periodo_meses INTEGER NOT NULL,
+            tipo TEXT NOT NULL,
+            receita REAL,
+            resultado_bruto REAL,
+            ebit REAL,
+            lucro_liquido REAL,
+            ativo_total REAL,
+            patrimonio_liquido REAL,
+            divida_curto_prazo REAL,
+            divida_longo_prazo REAL,
+            coletado_em TEXT NOT NULL,
+            UNIQUE(ticker, data_fim)
+        )
+    """)
+
     # Diario de teses: o que voce achou, quando, por que, e ate quando.
     #
     # Existe para separar "eu estava certo" de "deu certo". Sem prazo e sem
@@ -440,6 +474,91 @@ def salvar_indices(codigo, tipo, pontos):
     novas = conexao.total_changes - antes
     conexao.close()
     return ResultadoGravacao(novas, descartadas, em_andamento)
+
+
+COLUNAS_TRIMESTRAIS = (
+    "receita", "resultado_bruto", "ebit", "lucro_liquido",
+    "ativo_total", "patrimonio_liquido",
+    "divida_curto_prazo", "divida_longo_prazo",
+)
+
+
+def salvar_fundamentos_trimestrais(linhas):
+    """Grava trimestres vindos do cvm.py e devolve (novas, atualizadas).
+
+    UPSERT, nao INSERT OR IGNORE: a companhia REPUBLICA demonstracao, e a CVM
+    marca isso em VERSAO. Rodar de novo tem que trazer a versao corrigida, ou
+    o banco congela o numero errado -- que e o oposto do que o backfill de
+    preco precisa (la o passado nao muda, aqui muda).
+
+    Trimestre sem nenhuma conta nao e gravado: linha so com identificacao
+    pareceria dado faltante e nao e, e dado nenhum.
+    """
+    if not linhas:
+        return (0, 0)
+
+    conexao = sqlite3.connect(CAMINHO_BANCO)
+    cursor = conexao.cursor()
+    agora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    cursor.execute("SELECT ticker, data_fim FROM fundamentos_trimestrais")
+    ja_existiam = set(cursor.fetchall())
+
+    novas = 0
+    atualizadas = 0
+    colunas = ", ".join(COLUNAS_TRIMESTRAIS)
+    interrogacoes = ", ".join("?" for _ in COLUNAS_TRIMESTRAIS)
+    atualizacao = ", ".join(f"{c} = excluded.{c}" for c in COLUNAS_TRIMESTRAIS)
+
+    for linha in linhas:
+        ticker = normalizar_ticker(linha["ticker"])
+        valores_contas = [linha.get(coluna) for coluna in COLUNAS_TRIMESTRAIS]
+        if all(valor is None for valor in valores_contas):
+            continue
+
+        cursor.execute(f"""
+            INSERT INTO fundamentos_trimestrais (
+                ticker, cd_cvm, data_fim, periodo_meses, tipo,
+                {colunas}, coletado_em
+            )
+            VALUES (?, ?, ?, ?, ?, {interrogacoes}, ?)
+            ON CONFLICT(ticker, data_fim) DO UPDATE SET
+                cd_cvm = excluded.cd_cvm,
+                periodo_meses = excluded.periodo_meses,
+                tipo = excluded.tipo,
+                {atualizacao},
+                coletado_em = excluded.coletado_em
+        """, (
+            ticker,
+            linha["cd_cvm"],
+            linha["data_fim"],
+            linha["periodo_meses"],
+            linha["tipo"],
+            *valores_contas,
+            agora,
+        ))
+
+        if (ticker, linha["data_fim"]) in ja_existiam:
+            atualizadas += 1
+        else:
+            novas += 1
+            ja_existiam.add((ticker, linha["data_fim"]))
+
+    conexao.commit()
+    conexao.close()
+    return (novas, atualizadas)
+
+
+def contar_fundamentos_trimestrais():
+    """(ticker, linhas, primeira, ultima) por ticker, para o resumo."""
+    conexao = sqlite3.connect(CAMINHO_BANCO)
+    linhas = conexao.execute("""
+        SELECT ticker, COUNT(*), MIN(data_fim), MAX(data_fim)
+        FROM fundamentos_trimestrais
+        GROUP BY ticker ORDER BY ticker
+    """).fetchall()
+    conexao.close()
+    return linhas
 
 
 def contar_indices():

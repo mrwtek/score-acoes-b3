@@ -92,6 +92,29 @@ dá "0 novos" e não duplica nada.
 **Variante:** `python backfill_historico.py PETR4 VALE3` limita a esses
 tickers, em vez da whitelist inteira.
 
+### `python backfill_cvm.py`
+**O que faz:** baixa os arquivos ITR (trimestral) e DFP (anual) da CVM, extrai
+receita, resultado bruto, EBIT, lucro, ativo, patrimônio líquido e dívidas de
+cada trimestre fechado, e grava em `fundamentos_trimestrais`.
+**Quando rodar:** a cada temporada de balanço, quatro vezes por ano. Vale
+rodar de novo sobre anos antigos de vez em quando: companhia republica
+demonstração, e a gravação é UPSERT justamente por isso.
+**Comportamento esperado:** a primeira execução baixa dezenas de MB por ano e
+leva alguns minutos; as seguintes leem o cache de `data/cvm_cache/` (fora do
+git) e são rápidas. Imprime, por ticker, quantos trimestres vieram e quantos
+quartos foram derivados do anual.
+**Os 3 FIIs são pulados com aviso** — fundo imobiliário não publica ITR/DFP.
+**Variantes:** `python backfill_cvm.py PETR4 WEGE3` limita aos tickers dados;
+`python backfill_cvm.py --desde 2020` encurta a janela e baixa bem menos.
+
+### `python indicadores_historicos.py PETR4`
+**O que faz:** imprime a série trimestral de ROE, margens e dívida/patrimônio
+em 12 meses móveis, calculada sobre o que o `backfill_cvm.py` gravou. Só lê.
+**Por que 12 meses móveis:** trimestre anualizado carrega sazonalidade para
+dentro do indicador — a Petrobras concentra impairment no 4T. Os três
+primeiros trimestres de cada ticker saem sem indicador de fluxo, porque ainda
+não há um ano para somar.
+
 ### `python backfill_indices.py`
 **O que faz:** baixa o Ibovespa (Yahoo, com a brapi como plano B) e as séries
 diárias de Selic e CDI (Banco Central) e grava na tabela `indices`.
