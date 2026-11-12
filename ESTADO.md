@@ -284,6 +284,19 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       tickers × 2 APIs × 3 tentativas). O ciclo roda de hora em hora, então
       cabe.
 
+- [x] **Notebooks ligados nas tabelas longas** (12/11/2026) — a seção de
+      fundamento dos dois notebooks lia a tabela `fundamentos` (snapshot da
+      BolsAI, 10 tickers × 1 trimestre). Passou a ler `fundamentos_trimestrais`
+      via `indicadores_historicos.py`: 510 ticker-trimestres no notebook da
+      carteira (trajetória por indicador e percentil na própria história) e
+      painel ticker-trimestre no de variáveis, cruzando fundamento com retorno
+      do trimestre e do trimestre SEGUINTE.
+      Resultado do teste de antecipação: **nenhum dos 8 indicadores antecipa o
+      retorno do trimestre seguinte** de forma distinguível de zero (bootstrap
+      reamostrando trimestres). Resultado esperado, e agora medido.
+      O `analise.ipynb` (pesquisa livre) continua lendo `cotacoes`, que é a
+      série de coleta — 543 linhas contra 62 mil em `cotacoes_historicas`.
+
 - [x] **Histórico fundamentalista da CVM** (12/11/2026) — `cvm.py` lê os
       arquivos ITR e DFP (dados abertos, sem token e sem cota),
       `empresas.py` mapeia ticker→CD_CVM, `backfill_cvm.py` carrega e

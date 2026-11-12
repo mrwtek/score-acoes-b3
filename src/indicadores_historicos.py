@@ -29,6 +29,7 @@ quiser multiplos cruza com `cotacoes_historicas` na hora da analise.
 
 import sqlite3
 
+import numpy as np
 import pandas as pd
 
 import setores
@@ -138,11 +139,16 @@ def serie_indicadores(ticker=None, minimo_trimestres=TRIMESTRES_NO_ANO):
 
 
 def _razao(numerador, denominador):
-    """Divisao que devolve ausente em vez de inf quando o denominador zera."""
+    """Divisao que devolve ausente em vez de inf quando o denominador zera.
+
+    O ausente e `np.nan` e nao `pd.NA` de proposito: NAType nao converte para
+    float, e matplotlib e seaborn quebram com ele na hora de desenhar. Quem
+    produz dado para grafico entrega NaN.
+    """
     if numerador is None or denominador is None:
         return pd.Series(dtype=float)
-    denominador = denominador.replace(0, pd.NA)
-    return numerador / denominador
+    denominador = denominador.astype(float).replace(0, np.nan)
+    return numerador.astype(float) / denominador
 
 
 def variacao_anual(serie_de_indicadores, coluna, trimestres=TRIMESTRES_NO_ANO):
