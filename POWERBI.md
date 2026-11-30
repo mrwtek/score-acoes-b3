@@ -88,6 +88,17 @@ O relatório aponta para o modelo por caminho relativo, então mover a pasta
 inteira não quebra nada. **O único valor preso a esta máquina é o parâmetro
 `PastaBI`**: em outra, mude-o em Transformar dados → Gerenciar Parâmetros.
 
+**O valor gravado no repositório é um placeholder**, não o caminho desta
+máquina: o commit `efdcd79` tirou de lá o nome do usuário do Windows. Para o
+painel abrir com dados, o `expressions.tmdl` guarda localmente o caminho real
+e está marcado com `git update-index --skip-worktree`, de modo que o git
+continua mostrando o placeholder e o caminho pessoal nunca entra em commit.
+Em consequência, **mudança nenhuma nesse arquivo aparece no `git status`** —
+se um dia precisar versionar algo dele (a `fnLerBI`, por exemplo), desmarque
+antes com `git update-index --no-skip-worktree` e troque o valor do parâmetro
+pelo placeholder na hora de commitar. Conferir quais arquivos estão marcados:
+`git ls-files -v | findstr /B S`.
+
 ### 0.3 Duas correções feitas no modelo em 26/10/2026
 
 Ficam registradas porque nenhuma das duas aparecia como erro na tela, e a
