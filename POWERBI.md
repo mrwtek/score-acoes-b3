@@ -14,6 +14,14 @@ python exportar_bi.py
 O que cada comando faz está no `COMANDOS.md`. Por que a camada existe, no
 `DECISOES.md` e no cabeçalho do `src/exportar_bi.py`.
 
+### Ranking em HTML
+
+Com os CSVs já exportados, rode `./src/exportar_ranking_html.ps1` no
+PowerShell a partir da raiz do projeto. Abra `exports/ranking-b3.html`
+no navegador. A página usa o snapshot mais recente de `f_score.csv` e
+mostra a data de referência. Rode o comando novamente para atualizar o HTML
+depois de uma nova exportação do BI.
+
 ---
 
 ## 0. Estado atual — o painel já existe

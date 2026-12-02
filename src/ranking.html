@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ranking | Score de Ações da B3</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101716;
+    --panel: #18211f;
+    --line: #34423e;
+    --text: #f1f6f2;
+    --muted: #adbfba;
+    --mint: #8af2c4;
+    --amber: #f4be77;
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  main { max-width: 1440px; margin: auto; padding: 42px clamp(18px, 4vw, 58px) 30px; }
+  header { display: flex; align-items: end; justify-content: space-between; gap: 18px; margin-bottom: 30px; }
+  .project { margin: 0; color: var(--mint); font-size: .85rem; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; }
+  h1 { margin: 5px 0 6px; font-size: clamp(2.35rem, 5vw, 4.65rem); letter-spacing: -.062em; line-height: 1.05; }
+  h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.027em; }
+  p { margin: 0; }
+  .muted, footer { color: var(--muted); }
+  .snapshot { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .snapshot strong { display: block; font-size: 1.45rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1.52fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 21px; }
+  .section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+  label { color: var(--muted); font-size: .82rem; }
+  select { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px; color: inherit; font: inherit; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; min-width: 510px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-size: .77rem; font-weight: 600; text-align: left; }
+  td, th { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover, tbody tr[data-selected="true"] { background: #233630; }
+  td:first-child, td:last-child { color: var(--muted); }
+  .asset { display: block; padding: 0; color: var(--text); background: none; border: 0; cursor: pointer; font: inherit; font-weight: 750; }
+  .sector { display: block; font-size: .75rem; color: var(--muted); line-height: 1.2; white-space: nowrap; }
+  .score { min-width: 102px; font-weight: 700; color: var(--mint); }
+  .score.reversao { color: var(--amber); }
+  .track { display: block; height: 4px; margin-top: 3px; border-radius: 4px; background: var(--line); }
+  .track i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+  figure { margin: 0; }
+  svg { display: block; width: 100%; }
+  svg text { fill: var(--muted); font-family: inherit; font-size: 11px; }
+  .grid { stroke: var(--line); }
+  .point { fill: #769f92; stroke: var(--panel); stroke-width: 2; cursor: pointer; }
+  .point:hover, .point:focus, .point[aria-pressed="true"] { fill: var(--mint); stroke: var(--text); }
+  button:focus-visible, select:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+  .selected { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); font-variant-numeric: tabular-nums; }
+  .selected span { color: var(--muted); }
+  footer { font-size: .81rem; margin-top: 17px; }
+  footer a { color: var(--mint); }
+  @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } figure { max-width: 550px; } }
+  @media (max-width: 560px) { header { align-items: start; flex-direction: column; } .snapshot { text-align: left; } .section-head { align-items: start; flex-direction: column; } section { padding: 14px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <p class="project">Score de Ações da B3</p>
+      <h1>Ranking de ações</h1>
+      <p class="muted">Fundamentos da empresa e recuo do preço recente, em duas notas de 0 a 100.</p>
+    </div>
+    <p class="snapshot"><span class="muted">Data do snapshot</span><strong id="data"></strong></p>
+  </header>
+  <div class="layout">
+    <section aria-labelledby="ranking-title">
+      <div class="section-head">
+        <h2 id="ranking-title">Ativos avaliados</h2>
+        <label>Ordenar por <select id="ordem"><option value="fundamentalista">Fundamentalista</option><option value="reversao">Reversão</option></select></label>
+      </div>
+      <div class="table-wrap">
+        <table aria-labelledby="ranking-title">
+          <thead><tr><th scope="col">Pos.</th><th scope="col">Ativo / setor</th><th scope="col">Fundamentalista</th><th scope="col">Reversão</th><th scope="col" title="Indicadores usados sobre os aplicáveis">Cobertura</th></tr></thead>
+          <tbody id="linhas"></tbody>
+        </table>
+      </div>
+    </section>
+    <section aria-labelledby="map-title">
+      <h2 id="map-title">Mapa dos scores</h2>
+      <p class="muted" id="map-help">Selecione um ativo na tabela ou no gráfico.</p>
+      <figure>
+        <svg id="mapa" viewBox="0 0 400 345" role="group" aria-labelledby="map-title" aria-describedby="map-help"></svg>
+      </figure>
+      <div class="selected" id="detalhe" aria-live="polite"></div>
+    </section>
+  </div>
+  <footer><a href="https://github.com/mrwtek/score-acoes-b3">Código e metodologia no GitHub</a></footer>
+</main>
+<script type="application/json" id="snapshot">/* SNAPSHOT */</script>
+<script>
+  const snapshot = JSON.parse(document.querySelector("#snapshot").textContent);
+  const formato = new Intl.NumberFormat("pt-BR", {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const ordem = document.querySelector("#ordem");
+  const linhas = document.querySelector("#linhas");
+  const mapa = document.querySelector("#mapa");
+  const detalhe = document.querySelector("#detalhe");
+  let selecionado;
+
+  function textoNota(nota) {
+    return nota === null ? "—" : formato.format(nota);
+  }
+
+  function comparar(a, b) {
+    const chave = ordem.value;
+    return (b[chave] ?? -1) - (a[chave] ?? -1) || a.ticker.localeCompare(b.ticker);
+  }
+
+  function notaCelula(linha, nota, classe) {
+    const celula = linha.insertCell();
+    celula.className = "score " + classe;
+    celula.textContent = textoNota(nota);
+    if (nota !== null) {
+      const faixa = document.createElement("span");
+      faixa.className = "track";
+      faixa.setAttribute("aria-hidden", "true");
+      const barra = document.createElement("i");
+      barra.style.width = Math.max(0, Math.min(100, nota)) + "%";
+      faixa.append(barra);
+      celula.append(faixa);
+    }
+  }
+
+  function selecionar(ativo) {
+    selecionado = ativo;
+    for (const controle of document.querySelectorAll("[data-ticker]")) {
+      const ativoSelecionado = controle.dataset.ticker === ativo.ticker;
+      controle.setAttribute("aria-pressed", ativoSelecionado);
+      if (controle.closest("tr")) controle.closest("tr").dataset.selected = ativoSelecionado;
+    }
+    const titulo = document.createElement("strong");
+    titulo.textContent = ativo.ticker;
+    const notas = document.createElement("span");
+    notas.textContent = "Fund. " + textoNota(ativo.fundamentalista) + " · Rev. " + textoNota(ativo.reversao);
+    detalhe.replaceChildren(titulo, notas);
+  }
+
+  function desenharTabela() {
+    linhas.replaceChildren();
+    const ativos = [...snapshot.ativos].sort(comparar);
+    for (const [indice, ativo] of ativos.entries()) {
+      const linha = linhas.insertRow();
+      linha.insertCell().textContent = ativo[ordem.value] === null ? "—" : indice + 1;
+      const celula = linha.insertCell();
+      const botao = document.createElement("button");
+      botao.type = "button";
+      botao.className = "asset";
+      botao.dataset.ticker = ativo.ticker;
+      botao.textContent = ativo.ticker;
+      botao.addEventListener("click", () => selecionar(ativo));
+      const setor = document.createElement("span");
+      setor.className = "sector";
+      setor.textContent = ativo.setor;
+      celula.append(botao, setor);
+      notaCelula(linha, ativo.fundamentalista, "fundamentalista");
+      notaCelula(linha, ativo.reversao, "reversao");
+      linha.insertCell().textContent = ativo.usados === null || ativo.aplicaveis === null
+        ? "—" : ativo.usados + " de " + ativo.aplicaveis;
+    }
+    selecionar(selecionado ?? ativos[0]);
+  }
+
+  function elementoSvg(tag, atributos, conteudo) {
+    const elemento = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [chave, valor] of Object.entries(atributos)) elemento.setAttribute(chave, valor);
+    if (conteudo !== undefined) elemento.textContent = conteudo;
+    mapa.append(elemento);
+    return elemento;
+  }
+
+  function desenharMapa() {
+    const x = nota => 54 + 3.24 * nota;
+    const y = nota => 286 - 2.58 * nota;
+    for (const nota of [0, 25, 50, 75, 100]) {
+      elementoSvg("line", {x1: x(nota), y1: y(0), x2: x(nota), y2: y(100), class: "grid"});
+      elementoSvg("line", {x1: x(0), y1: y(nota), x2: x(100), y2: y(nota), class: "grid"});
+      elementoSvg("text", {x: x(nota), y: 306, "text-anchor": "middle"}, nota);
+      elementoSvg("text", {x: 45, y: y(nota) + 4, "text-anchor": "end"}, nota);
+    }
+    elementoSvg("text", {x: x(50), y: 329, "text-anchor": "middle"}, "Score de reversão");
+    elementoSvg("text", {transform: "translate(14 157) rotate(-90)", "text-anchor": "middle"}, "Score fundamentalista");
+    for (const ativo of snapshot.ativos) {
+      if (ativo.fundamentalista === null || ativo.reversao === null) continue;
+      const descricao = ativo.ticker + ", fundamentalista " + textoNota(ativo.fundamentalista)
+        + ", reversão " + textoNota(ativo.reversao);
+      const ponto = elementoSvg("circle", {
+        cx: x(ativo.reversao), cy: y(ativo.fundamentalista), r: 7, class: "point",
+        tabindex: 0, role: "button", "data-ticker": ativo.ticker, "aria-label": descricao,
+      });
+      const titulo = document.createElementNS(mapa.namespaceURI, "title");
+      titulo.textContent = descricao;
+      ponto.append(titulo);
+      ponto.addEventListener("click", () => selecionar(ativo));
+      ponto.addEventListener("keydown", evento => {
+        if (evento.key === "Enter" || evento.key === " ") {
+          evento.preventDefault();
+          selecionar(ativo);
+        }
+      });
+    }
+  }
+
+  document.querySelector("#data").textContent = snapshot.data;
+  document.querySelector("#ranking-title").textContent = snapshot.ativos.length + " ativos avaliados";
+  desenharMapa();
+  desenharTabela();
+  ordem.addEventListener("change", desenharTabela);
+</script>
+</body>
+</html>
