@@ -9,6 +9,89 @@ do resultado — e vai ficar tentado a "consertar" o que já estava certo.
 
 ---
 
+## 02/12/2026 — o cache da CVM se confere por HEAD, em todos os anos
+
+**Decisão:** `baixar_ano()` não trata mais o ZIP em cache como definitivo. Antes
+de reusar um arquivo, um `HEAD` compara o ETag do servidor com o que foi gravado
+quando o arquivo desceu; batendo, reusa, e só rebaixa o que mudou. O que o
+servidor respondeu fica em `data/cvm_cache/_cache_cvm.json`.
+
+**O problema:** o `cvm.py` nasceu com o comentário "arquivo publicado não muda",
+e isso parecia óbvio — demonstração entregue é documento histórico. Está errado
+de duas maneiras, e as duas são silenciosas.
+
+A primeira apareceu numa rodada de manutenção: o backfill do ano corrente deu
+"0 novos" e quatro companhias (BBAS3, FIQE3, ITSA4, PETR4) continuaram paradas
+no 2T/2026, três semanas depois de publicarem o 3T. O ZIP de 2026 em cache era
+de 12/11, de antes dessas entregas. Nada reclamou: um cache velho não produz
+erro, produz ausência — e ausência, neste projeto, é tratada como "não dá para
+saber", que é exatamente o que mascara o problema.
+
+A segunda foi achada ao conferir se valia a pena limitar o conserto ao ano
+corrente. **Não valia.** Dos 32 arquivos em cache, oito tinham mudado no
+servidor, e nenhum deles era de 2026:
+
+| arquivo | em disco (12/11) | no servidor (02/12) | diferença |
+|---|---|---|---|
+| itr_2022 | 32.329.025 | 32.329.024 | −1 byte |
+| itr_2023 | 32.355.974 | 32.356.016 | +42 |
+| itr_2024 | 32.725.967 | 32.726.012 | +45 |
+| itr_2025 | 31.684.923 | 31.744.354 | **+59.431** |
+| dfp_2022 | 13.449.824 | 13.449.823 | −1 byte |
+| dfp_2023 | 13.563.493 | 13.563.254 | −239 |
+| dfp_2024 | 13.397.599 | 13.397.608 | +9 |
+| dfp_2025 | 12.863.166 | 12.906.854 | **+43.688** |
+
+2011 a 2021 estão congelados; 2022 em diante continuam vivos. Faz sentido: é a
+mesma razão de a coluna `VERSAO` existir no CSV — a companhia republica
+demonstração, e a CVM reempacota o ano inteiro quando isso acontece. A `VERSAO`
+já protegia o projeto da republicação **dentro** de um arquivo; o que faltava
+era perceber que o **arquivo** também é republicado.
+
+**Por que HEAD, e não `If-Modified-Since`:** porque não funciona. Medido em
+02/12/2026, o servidor da CVM devolve HTTP 200 mesmo com uma data posterior ao
+próprio `Last-Modified` dele — ignora o cabeçalho condicional. Então a
+comparação tem que ser feita do lado de cá, com o que o `HEAD` devolve.
+
+**Por que ETag com queda para tamanho:** no dia da mudança nenhum ZIP tinha ETag
+gravado, porque a meta não existia. Confiar só no ETag faria a primeira execução
+rebaixar os 32 arquivos — uns 400 MB — para descobrir que 24 deles estavam
+iguais. Comparar `Content-Length` com o tamanho em disco resolve esse primeiro
+dia e grava a meta de passagem. Tamanho é mais fraco que ETag (dois arquivos
+diferentes podem ter o mesmo tamanho), mas só é usado quando não há ETag
+gravado, e errar aqui custa um trimestre atrasado, não um número errado.
+
+**As três alternativas descartadas:**
+
+| opção | por que não |
+|---|---|
+| validade por idade (rebaixar se o cache passar de 24h) | rebaixa 22 MB sem motivo quando a CVM não mexeu em nada, e mesmo assim não pega republicação de ano fechado, que é a metade do problema |
+| nunca cachear o ano corrente | resolve só o caso que já tinha aparecido, e paga o download completo em toda execução — inclusive nas duas seguidas de hoje |
+| `forcar=True` quando der problema | é o que já existia, e depende de desconfiar primeiro. O erro é silencioso: não há de que desconfiar |
+
+**O que fica pior:** cada execução do backfill passou a fazer ~32 requisições
+`HEAD`. São poucos segundos, sem corpo de resposta, e o backfill já é um comando
+de quatro vezes por ano. Em troca, o modo de falha deixou de ser "trimestre
+faltando que ninguém vê" e virou "alguns segundos a mais".
+
+**Sem rede, o cache vale.** `HEAD` que falha ou responde erro devolve "está
+atual" de propósito, e o backfill segue com o que tem. `GET` que falha depois de
+o `HEAD` ter dito que mudou devolve o arquivo velho em vez de `None` — dado
+desatualizado atrapalha menos que backfill que não roda.
+
+**O que a republicação de 2022-2025 mudou nesta carteira: nada.** Reprocessar
+os oito ZIPs rebaixados deixou os 514 trimestres das dez companhias
+**idênticos** aos de antes — nenhum valor, nenhuma linha nova. Vale registrar
+para não superestimar o conserto depois: o que ele recuperou de concreto foi o
+3T/2026 das quatro companhias, pelo ZIP do ano corrente. As mudanças de 2022 a
+2025 eram de outras companhias, que esta whitelist não acompanha — e seriam
+invisíveis de qualquer jeito se o cache continuasse eterno. O custo de
+descobrir isso é um `HEAD`.
+
+Coberto pelo `test_cvm_cache.py` (13 casos, sem rede).
+
+---
+
 ## 12/11/2026 — histórico fundamentalista direto da CVM
 
 **Decisão:** a série trimestral de fundamento passa a vir dos arquivos ITR e

@@ -152,7 +152,7 @@ e o mesmo caminho com `DFP` para o anual. **Aberto, sem token e sem cota.**
 ZIP com vários CSV em `;` e latin-1; usamos `DRE_con`, `BPA_con` e `BPP_con`
 (consolidado, não individual).
 
-Seis armadilhas, todas silenciosas — ver `cvm.py` e o DECISOES.md de 12/11:
+Sete armadilhas, todas silenciosas — ver `cvm.py` e o DECISOES.md de 12/11:
 - a DRE do ITR traz **acumulado e trimestre isolado na mesma data**
   (293,2 bi contra 169,5 bi na PETR4 em 2026-06-30);
 - **o balanço não tem `DT_INI_EXERC`**: é saldo, não fluxo;
@@ -162,11 +162,19 @@ Seis armadilhas, todas silenciosas — ver `cvm.py` e o DECISOES.md de 12/11:
   comum, 2.07 em instituição financeira — onde 2.03 é "Provisões". No BBAS3
   isso é a diferença entre R$ 191 bi e R$ 40 bi, e entre ROE de 6,6% e 38%;
 - **o lucro líquido também**: 3.11 na PETR4 e no BBAS3, 3.09 no ITUB4 (que
-  não tem 3.11), sendo que no BBAS3 a 3.09 é "antes das participações".
+  não tem 3.11), sendo que no BBAS3 a 3.09 é "antes das participações";
+- **o ZIP de um ano não é definitivo, nem depois do ano fechar.** A CVM
+  republica o conjunto inteiro. Medido em 02/12/2026: oito dos 32 arquivos em
+  cache tinham mudado no servidor, todos de 2022 a 2025 — o ITR de 2025 estava
+  59 KB maior. Por isso `baixar_ano()` confere por `HEAD` (ETag, e o tamanho
+  quando não há ETag gravado) antes de reusar o cache, guardando o que viu em
+  `data/cvm_cache/_cache_cvm.json`. **Cache velho não dá erro**: dá backfill
+  com "0 novos" e um trimestre faltando — foi assim que o 3T/2026 de BBAS3,
+  FIQE3, ITSA4 e PETR4 ficou três semanas de fora sem ninguém notar.
 
-As duas últimas são achadas pela DESCRIÇÃO da conta, não pelo código. Se
-precisar mexer nisso, confira o resultado contra o ROE da BolsAI antes de
-aceitar: foi essa conferência que pegou as duas.
+As duas do patrimônio e do lucro são achadas pela DESCRIÇÃO da conta, não pelo
+código. Se precisar mexer nisso, confira o resultado contra o ROE da BolsAI
+antes de aceitar: foi essa conferência que pegou as duas.
 
 O join com o resto do projeto é por `CD_CVM`, mapeado em `empresas.py`.
 FII não publica ITR/DFP — publica informe mensal, que ainda não é lido.

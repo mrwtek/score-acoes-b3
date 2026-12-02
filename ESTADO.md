@@ -1,6 +1,6 @@
 # Estado do projeto
 
-Atualizado em: 28/10/2026
+Atualizado em: 02/12/2026
 Referência de prioridade: seção 10 do PRD v1.2
 
 Atualize este arquivo ao fim de cada tarefa e commite junto. Ele é o que te
@@ -601,6 +601,13 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
   O `backfill_historico.py` (brapi) continua funcionando e não foi removido,
   mas hoje só alcança 3 meses: use-o apenas como plano B se o Yahoo sair do
   ar, e nunca no mesmo ticker que já veio do Yahoo.
+- **Atualizar o fundamento trimestral: `cd src && python backfill_cvm.py`.**
+  Quatro vezes por ano, a cada temporada de balanço. Desde 02/12/2026 ele
+  confere o cache sozinho por `HEAD` e rebaixa o ZIP que a CVM republicou —
+  antes disso o cache era eterno, e foi assim que o 3T/2026 de quatro
+  companhias ficou três semanas de fora com o backfill dizendo "0 novos".
+  Se aparecer `mudou no servidor desde o download, rebaixando`, é o conserto
+  trabalhando, não erro. Ver DECISOES.md de 02/12.
 - Ver o que rendeu mais até agora: `cd src && python indices.py`
 - Backup manual antes de mexer em schema (o automático tem throttle diário e
   pode já ter sido "gasto" hoje):

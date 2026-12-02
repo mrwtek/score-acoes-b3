@@ -41,6 +41,7 @@ Uso:
 """
 
 import io
+import json
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -51,10 +52,21 @@ import requests
 from empresas import cd_cvm_de
 from paths import CAMINHO_BANCO
 
-# Os ZIPs ficam em cache no disco: sao dezenas de MB por ano e nao mudam
-# depois de publicados. Fora do git (data/ ja esta ignorado so para *.db,
-# entao a pasta entra no .gitignore por nome).
+# Os ZIPs ficam em cache no disco: sao dezenas de MB por ano. Fora do git
+# (data/ ja esta ignorado so para *.db, entao a pasta entra no .gitignore
+# por nome).
 PASTA_CACHE = CAMINHO_BANCO.parent / "cvm_cache"
+
+# O CACHE NAO E ETERNO, e achar isso custou uma temporada de balanco inteira.
+# O conjunto da CVM e republicado: o ano corrente ganha as entregas novas da
+# temporada, e o ano FECHADO tambem volta a mudar. Medido em 02/12/2026, com
+# o cache baixado em 12/11: o itr_2026 estava sem o 3T de BBAS3, FIQE3, ITSA4
+# e PETR4, e o backfill dava "0 novos" sem reclamar de nada; e o itr_2024, que
+# ja deveria estar morto, tinha trocado de tamanho (32.725.967 -> 32.726.012
+# bytes), com Last-Modified de 29/11/2026.
+# Por isso cada ZIP guarda aqui o ETag e o tamanho que tinha quando desceu, e
+# um HEAD antes de reusar diz se ainda serve.
+CAMINHO_META_CACHE = PASTA_CACHE / "_cache_cvm.json"
 
 URL_ITR = ("https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/ITR/DADOS/"
            "itr_cia_aberta_{ano}.zip")
@@ -128,12 +140,89 @@ def _caminho_cache(tipo, ano):
     return PASTA_CACHE / f"{tipo.lower()}_cia_aberta_{ano}.zip"
 
 
+def _ler_meta_cache():
+    """Metadados dos ZIPs ja baixados. Ausente ou ilegivel vira {}.
+
+    Meta quebrada nao pode derrubar o backfill: sem ela a conferencia cai na
+    comparacao por tamanho, que e mais fraca mas funciona.
+    """
+    if not CAMINHO_META_CACHE.exists():
+        return {}
+    try:
+        return json.loads(CAMINHO_META_CACHE.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+
+
+def _gravar_meta_cache(chave, dados):
+    meta = _ler_meta_cache()
+    meta[chave] = dados
+    try:
+        PASTA_CACHE.mkdir(parents=True, exist_ok=True)
+        CAMINHO_META_CACHE.write_text(
+            json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError as erro:
+        print(f"AVISO: nao consegui gravar {CAMINHO_META_CACHE.name}: {erro}")
+
+
+def _cache_esta_atual(tipo, ano, destino):
+    """O ZIP em disco ainda bate com o do servidor?
+
+    Decide por HEAD, que nao baixa corpo. If-Modified-Since NAO serve aqui:
+    medido em 02/12/2026, o servidor da CVM devolve 200 mesmo quando a data
+    enviada e posterior ao Last-Modified dele -- ou seja, ignora o cabecalho.
+
+    Sem rede, ou sem resposta util, devolve True de proposito: dado velho
+    atrapalha menos que backfill que nao roda.
+    """
+    chave = f"{tipo.lower()}_{ano}"
+    url = (URL_ITR if tipo == "ITR" else URL_DFP).format(ano=ano)
+
+    try:
+        resposta = requests.head(url, headers=CABECALHO,
+                                 timeout=TIMEOUT_SEGUNDOS)
+    except requests.RequestException as erro:
+        print(f"AVISO: nao consegui conferir {tipo} {ano} no servidor "
+              f"({erro.__class__.__name__}). Usando o cache como esta.")
+        return True
+
+    if resposta.status_code != 200:
+        print(f"AVISO: HEAD de {tipo} {ano} devolveu HTTP "
+              f"{resposta.status_code}. Usando o cache como esta.")
+        return True
+
+    etag_servidor = resposta.headers.get("ETag")
+    gravado = _ler_meta_cache().get(chave) or {}
+
+    if etag_servidor and gravado.get("etag"):
+        return etag_servidor == gravado["etag"]
+
+    # Sem ETag gravado -- o caso de todo ZIP que desceu antes desta mudanca.
+    # Comparar o tamanho evita rebaixar centenas de MB so para criar a meta.
+    tamanho_servidor = resposta.headers.get("Content-Length")
+    if tamanho_servidor is None:
+        return True
+    try:
+        tamanho_local = destino.stat().st_size
+        igual = int(tamanho_servidor) == tamanho_local
+    except (ValueError, OSError):
+        return True
+
+    if igual:
+        _gravar_meta_cache(chave, {
+            "etag": etag_servidor,
+            "last_modified": resposta.headers.get("Last-Modified"),
+            "tamanho": tamanho_local,
+        })
+    return igual
+
+
 def baixar_ano(tipo, ano, forcar=False):
     """Baixa (ou reusa do cache) o ZIP de um ano. Devolve o caminho, ou None.
 
-    `tipo` e 'ITR' ou 'DFP'. Arquivo publicado nao muda, entao o cache so e
-    refeito com `forcar=True` -- o do ano corrente vale refazer de vez em
-    quando, porque ganha as entregas novas do ano.
+    `tipo` e 'ITR' ou 'DFP'. O cache nao e eterno: antes de reusar um ZIP, um
+    HEAD confere se o do servidor continua o mesmo, porque a CVM republica
+    (ver CAMINHO_META_CACHE). `forcar=True` rebaixa sem conferir.
     """
     tipo = tipo.upper()
     if tipo not in ("ITR", "DFP"):
@@ -141,7 +230,9 @@ def baixar_ano(tipo, ano, forcar=False):
 
     destino = _caminho_cache(tipo, ano)
     if destino.exists() and not forcar:
-        return destino
+        if _cache_esta_atual(tipo, ano, destino):
+            return destino
+        print(f"{tipo} {ano}: mudou no servidor desde o download, rebaixando.")
 
     url = (URL_ITR if tipo == "ITR" else URL_DFP).format(ano=ano)
     try:
@@ -149,17 +240,23 @@ def baixar_ano(tipo, ano, forcar=False):
     except requests.RequestException as erro:
         print(f"ERRO de rede ao baixar {tipo} {ano}: "
               f"{erro.__class__.__name__}: {erro}")
-        return None
+        # com copia em disco, o que ja temos vale mais que nada
+        return destino if destino.exists() else None
 
     if resposta.status_code == 404:
         # ano ainda nao publicado, ou anterior ao inicio do conjunto
         return None
     if resposta.status_code != 200:
         print(f"ERRO HTTP {resposta.status_code} ao baixar {tipo} {ano}.")
-        return None
+        return destino if destino.exists() else None
 
     PASTA_CACHE.mkdir(parents=True, exist_ok=True)
     destino.write_bytes(resposta.content)
+    _gravar_meta_cache(f"{tipo.lower()}_{ano}", {
+        "etag": resposta.headers.get("ETag"),
+        "last_modified": resposta.headers.get("Last-Modified"),
+        "tamanho": len(resposta.content),
+    })
     return destino
 
 

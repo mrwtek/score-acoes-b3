@@ -103,6 +103,13 @@ demonstração, e a gravação é UPSERT justamente por isso.
 leva alguns minutos; as seguintes leem o cache de `data/cvm_cache/` (fora do
 git) e são rápidas. Imprime, por ticker, quantos trimestres vieram e quantos
 quartos foram derivados do anual.
+**O cache se confere sozinho desde 02/12/2026.** Antes de reusar cada ZIP, um
+`HEAD` pergunta ao servidor se o arquivo ainda é o mesmo; se mudou, rebaixa e
+avisa na tela (`ITR 2025: mudou no servidor desde o download, rebaixando`).
+Isso existe porque a CVM republica o conjunto, inclusive de ano já fechado —
+e cache velho não dá erro, dá "0 novos" com trimestre faltando. Os ~32 `HEAD`
+custam poucos segundos. Se o servidor não responder, o backfill usa o cache
+como está e diz isso.
 **Os 3 FIIs são pulados com aviso** — fundo imobiliário não publica ITR/DFP.
 **Variantes:** `python backfill_cvm.py PETR4 WEGE3` limita aos tickers dados;
 `python backfill_cvm.py --desde 2020` encurta a janela e baixa bem menos.
@@ -231,6 +238,19 @@ horário de coleta.
 **Comportamento esperado:** lista de testes passando, incluindo um teste que
 existe só para lembrar que feriados não são considerados (limitação
 conhecida, não bug).
+
+### `python test_cvm_cache.py`
+**O que faz:** cobre a invalidação do cache da CVM — que ZIP republicado é
+rebaixado, que ZIP igual é reusado (inclusive sem ETag gravado, que é o caso
+de todo cache anterior a 02/12/2026), e que servidor fora do ar não derruba o
+backfill.
+**Quando rodar:** depois de mexer em `baixar_ano()` ou na pasta de cache do
+`cvm.py`.
+**Comportamento esperado:** `13/13 testes passaram`, mais uma tabela com o que
+o servidor diz, o que está gravado e a decisão de cada caso. As linhas
+`AVISO:` e `mudou no servidor` no meio da saída são esperadas — fazem parte
+dos testes de servidor fora do ar e de arquivo republicado. Não toca a rede
+nem o `data/acoes.db`.
 
 ### `python test_validacao.py`, `test_setores.py`, `test_scoring.py`
 **O que fazem:** cobrem a camada de sanidade dos indicadores, o mapa de setor
