@@ -107,6 +107,25 @@ antes com `git update-index --no-skip-worktree` e troque o valor do parâmetro
 pelo placeholder na hora de commitar. Conferir quais arquivos estão marcados:
 `git ls-files -v | findstr /B S`.
 
+**Editar um `.tmdl` ou `.json` com o painel aberto não funciona, e ainda
+desfaz a edição.** O Desktop lê o `.pbip` uma vez, na abertura, e mantém o
+modelo em memória; um arquivo trocado no disco depois disso é ignorado, e o
+próximo save regrava o arquivo a partir da memória, apagando a mudança sem
+avisar. O botão Atualizar não resolve — ele recarrega dados, não o modelo.
+
+Em 02/12/2026 isso custou um diagnóstico errado: uma medida corrigida às 09:58
+foi testada num painel aberto às 09:49, o sintoma continuou igual e parecia
+que o conserto não servia. Antes de mexer em qualquer arquivo do painel,
+confira se ele está aberto:
+
+```powershell
+Get-Process PBIDesktop -ErrorAction SilentlyContinue
+```
+
+Se estiver, feche **sem salvar** antes de editar. Se o painel já regravou por
+cima de uma mudança commitada, dá para recuperá-la com
+`git checkout -- <arquivo>`.
+
 ### 0.3 Duas correções feitas no modelo em 26/10/2026
 
 Ficam registradas porque nenhuma das duas aparecia como erro na tela, e a
@@ -560,13 +579,36 @@ VAR Ate = MAX ( dim_calendario[Date] )
 VAR Desde = CALCULATE ( MIN ( dim_calendario[Date] ), ALLSELECTED ( dim_calendario ) )
 VAR Serie =
     CALCULATETABLE ( f_indice, f_indice[codigo] = "IBOV", ALL ( dim_calendario ) )
+VAR Primeiro =
+    MINX ( FILTER ( Serie, f_indice[data] >= Desde ), f_indice[data] )
 VAR Abertura =
-    MAXX ( FILTER ( Serie, f_indice[data] = Desde ), f_indice[valor] )
+    MAXX ( FILTER ( Serie, f_indice[data] = Primeiro ), f_indice[valor] )
 VAR Atual =
     MAXX ( FILTER ( Serie, f_indice[data] = Ate ), f_indice[valor] )
 RETURN
     DIVIDE ( Atual, Abertura ) * 100
 ```
+
+**O `VAR Primeiro` não é enfeite.** Até 02/12/2026 a abertura era procurada
+com `f_indice[data] = Desde`, igualdade exata — e `Desde` sai do
+`dim_calendario`, que é gerado com `CALENDAR()` e tem **todo dia corrido**.
+Quando a data inicial do filtro caía em feriado ou fim de semana não havia
+pregão naquela data, `Abertura` virava BLANK e o `DIVIDE` devolvia BLANK em
+**todos** os pontos: a linha do IBOV sumia inteira do gráfico, enquanto o
+cartão `Retorno IBOV %` seguia mostrando o número certo. Com o filtro em
+01/01/2026 era reproduzível toda vez.
+
+As outras duas medidas nunca tiveram o problema, por caminhos diferentes: a do
+ativo usa `FIRSTNONBLANKVALUE`, e a do CDI filtra por intervalo (`>=` e `<=`).
+A do cartão já resolvia com `MINX ( Serie, f_indice[data] )`, e é esse mesmo
+critério — o primeiro pregão que **existe na série** — que o `VAR Primeiro`
+adota. Conferido contra o banco: primeiro pregão 02/01/2026 (160.539), último
+em 30/11/2026 (178.348), base 100 = 111,09, os mesmos 11,09% do cartão.
+
+Lição que vale para qualquer medida deste modelo: **data vinda do
+`dim_calendario` não é pregão.** Para casar com `f_indice` ou
+`f_preco_diario`, use intervalo ou o primeiro valor que existir, nunca
+igualdade exata.
 
 ```dax
 CDI base 100 =
