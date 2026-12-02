@@ -61,8 +61,8 @@ trade-off antes de decidir por mim.
       analise.py              carregadores do banco + `ranking_atual()` +
                               impressão do ranking. Sabe de SQLite, não de
                               fórmula
-      indices.py              benchmarks: IBOV (Yahoo, brapi como plano B) e
-                              Selic/CDI (BCB, consultado em blocos de 9
+      indices.py              benchmarks: IBOV (Yahoo, brapi como plano B),
+                              Selic/CDI e o dólar PTAX (BCB, em blocos de 9
                               anos), mais
                               as contas de rendimento; `python indices.py`
                               imprime a comparação ação × IBOV × CDI.
@@ -79,7 +79,9 @@ trade-off antes de decidir por mim.
       backfill_yahoo.py       backfill da série longa (Yahoo). REGRAVA as
                               linhas do ticker: fonte única por ticker, senão
                               o ajustado fica com duas bases
-      backfill_indices.py     idem, para IBOV, Selic e CDI
+      backfill_indices.py     idem, para IBOV, Selic, CDI e o dólar. O dólar
+                              tem piso proprio (INICIO_USD), nao a janela
+                              global — ver DECISOES.md de 02/12
       backfill_cvm.py         carrega as demonstrações da CVM; roda a cada
                               temporada de balanço (4x por ano)
       backfill_transacoes.py  script de uso único, já executado
@@ -136,10 +138,25 @@ O ajustado do Yahoo tem base diferente do da brapi (medido: 1,07% no MXRF11),
 então **cada ticker tem uma fonte só** — emendar as duas inventa um retorno
 no ponto da emenda.
 
-**Banco Central (SGS)** — Selic e CDI
+**Banco Central (SGS)** — Selic, CDI e dólar
 `GET https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados?formato=json`
 com `dataInicial`/`dataFinal` em `DD/MM/AAAA`. Série 11 = Selic diária,
-12 = CDI diária. **Aberta, não pede token.** Resposta devolve `data` no
+12 = CDI diária, **1 = dólar (PTAX de venda)**. **Aberta, não pede token.**
+
+O dólar é **nível**, não taxa: entra na tabela com `tipo='preco'`, igual ao
+Ibovespa, e o rendimento sai da variação percentual. Nunca produtório.
+
+**A série 1 troca de moeda no meio sem nenhuma marca na resposta.** Medido em
+02/12/2026: `30/06/1994` vale **2750,0000** (cruzeiros reais por dólar) e
+`01/07/1994` vale **1,0000** (reais). Emendar e calcular variação dá −99,96%
+num dia — a mesma assinatura do desdobramento da ISAE4, e igualmente
+silenciosa. Por isso `indices.INICIO_USD` é um piso, não uma preferência.
+
+A PTAX é uma **fotografia de ~13h**, não o fechamento. Conferido contra o
+`BRL=X` do Yahoo (último negócio) em 02/12/2026: 27/11 deu 5,5430 na PTAX e
+5,6503 no Yahoo, **1,94%** de diferença em dia volátil. As duas estão certas e
+medem coisas diferentes — não emende uma na outra, pelo mesmo motivo de cada
+ticker ter uma fonte só de ajustado. Resposta devolve `data` no
 formato brasileiro e `valor` como **string** — normalizar os dois na entrada.
 **Recusa janela de mais de 10 anos em série diária** (HTTP 406, dizendo isso
 na resposta). `indices.fatiar_janelas()` quebra em blocos de 9 anos; se um
@@ -258,9 +275,9 @@ antes do código.
         encerrar escreve o veredito, nunca apaga.
 
     indices(id, codigo, data, valor, tipo, coletado_em, UNIQUE(codigo, data))
-        benchmarks. `codigo` ∈ {IBOV, SELIC, CDI}; `data` em ISO.
+        benchmarks e câmbio. `codigo` ∈ {IBOV, SELIC, CDI, USD}; `data` em ISO.
         `tipo` decide como se lê o `valor`:
-          'preco'       → nível do índice (IBOV); rendimento = variação %
+          'preco'       → nível (IBOV, USD); rendimento = variação %
           'taxa_diaria' → % ao dia (Selic, CDI); rendimento = produtório de
                           (1 + valor/100). **Somar taxa diária dá errado** —
                           em 252 pregões a 0,0505% a.d., somar dá 12,73% e
@@ -268,6 +285,14 @@ antes do código.
         A taxa fica gravada crua, como o BCB manda; a acumulação é na leitura.
         O BCB publica Selic e CDI com alguns dias de atraso, então essa série
         costuma terminar antes da do Ibovespa — use `janela_comparavel()`.
+        **Nem todo código aqui é benchmark.** `indices.CODIGOS_BENCHMARK` é a
+        lista do que mede rendimento de ação (IBOV, SELIC, CDI); o USD está
+        de fora porque é câmbio. Isso não é filosofia, é aritmética: o início
+        de `janela_comparavel()` sai de um `max(MIN de cada série)`, então uma
+        série curta encurta a janela de todo mundo. O dólar entrou em
+        02/12/2026 com 5 anos contra os 26 das outras — sem o filtro, a
+        comparação do projeto cairia de 2000-01-03 para 2021-12-01 sem erro
+        nenhum. **Índice novo que não seja benchmark não entra nessa tupla.**
 
 **Duas representações de data convivem de propósito.** As colunas `data` /
 `hora_coleta` / `data_operacao` seguem no formato brasileiro (`%d/%m/%Y`) e

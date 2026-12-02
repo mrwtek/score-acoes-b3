@@ -209,7 +209,16 @@ def montar_f_preco_diario(conexao):
 
 
 def montar_f_indice(conexao):
-    """IBOV, Selic e CDI, com o fator diario pronto para as taxas."""
+    """IBOV, Selic, CDI e dolar, com o fator diario pronto para as taxas.
+
+    Le a tabela inteira sem filtrar codigo, entao indice novo aparece aqui
+    sozinho -- mas o Power BI NAO cria linha nova no visual sozinho: um
+    codigo novo so vira serie no grafico depois de alguem acrescentar na
+    legenda. Mesma pegadinha de coluna nova, ja anotada no DECISOES.md.
+
+    `fator_diario` sai vazio para o dolar, como sai para o IBOV: os dois sao
+    nivel, e rendimento de nivel e variacao percentual, nunca produtorio.
+    """
     df = pd.read_sql_query("""
         SELECT codigo, data, valor, tipo
         FROM indices

@@ -1,5 +1,5 @@
 """
-Coleta dos benchmarks: Ibovespa (brapi) e Selic/CDI (Banco Central).
+Coleta dos benchmarks: Ibovespa (brapi), Selic/CDI e dolar (Banco Central).
 
 Duas fontes, dois formatos, duas naturezas de dado:
 
@@ -12,6 +12,17 @@ Duas fontes, dois formatos, duas naturezas de dado:
 - Selic e CDI vem do SGS do Banco Central, que e aberto e nao pede token.
   Sao taxas em % AO DIA, nao niveis: 0.052531 quer dizer 0,052531% naquele dia.
   Acumular e produtorio de (1 + valor/100), nunca soma.
+
+- O dolar vem da serie 1 do mesmo SGS, que e a PTAX de VENDA. Diferente da
+  Selic e do CDI, e um NIVEL (reais por dolar), nao uma taxa: o rendimento
+  sai da variacao percentual, igual ao Ibovespa. Por isso entra na tabela
+  com tipo 'preco' e nao ganha fator diario.
+
+  A PTAX e uma fotografia de ~13h, nao o fechamento do dia. Conferido em
+  02/12/2026 contra o `BRL=X` do Yahoo, que e o ultimo negocio: 27/11 deu
+  5,5430 na PTAX e 5,6503 no Yahoo, 1,94% de diferenca em dia volatil.
+  As duas estao certas e medem coisas diferentes -- nao emende uma na outra,
+  pela mesma razao que cada ticker tem uma fonte so de ajustado.
 
 O BCB publica a taxa de um dia depois do fechamento, entao essa serie chega
 com dois ou tres dias de atraso em relacao ao Ibovespa. Em 26/10/2026 a brapi
@@ -34,12 +45,29 @@ from paths import CAMINHO_BANCO
 SIMBOLO_IBOV = "^BVSP"
 CODIGO_IBOV = "IBOV"
 
-# Series do SGS: 11 = taxa Selic diaria, 12 = CDI diario.
+# Series do SGS: 11 = taxa Selic diaria, 12 = CDI diario,
+# 1 = taxa de cambio livre do dolar americano (venda), a PTAX.
 # https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados
 SERIES_BCB = {
     "SELIC": 11,
     "CDI": 12,
+    "USD": 1,
 }
+
+CODIGO_USD = "USD"
+
+# A serie 1 existe desde 28/11/1984, e NAO SERVE inteira: ela atravessa as
+# trocas de moeda sem nenhuma marca na resposta. Medido em 02/12/2026:
+#
+#     30/06/1994   2750,0000   (cruzeiros reais por dolar)
+#     01/07/1994      1,0000   (reais por dolar -- Plano Real)
+#
+# Quem emendar e calcular variacao ve -99,96% num dia, que e a mesma
+# assinatura do desdobramento nao ajustado da ISAE4 e igualmente silenciosa.
+# Cinco anos cobrem o que este projeto compara e passam longe do problema.
+# Data fixa, nao "hoje menos 5 anos": assim rodar o backfill duas vezes no
+# mesmo mes pede a mesma janela, e a serie so cresce.
+INICIO_USD = "2021-12-01"
 
 URL_SGS = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados"
 
@@ -59,7 +87,14 @@ TIPOS = {
     CODIGO_IBOV: TIPO_PRECO,
     "SELIC": TIPO_TAXA_DIARIA,
     "CDI": TIPO_TAXA_DIARIA,
+    # Dolar e nivel, nao taxa: variacao percentual, nunca produtorio.
+    CODIGO_USD: TIPO_PRECO,
 }
+
+# Contra o que se mede rendimento de acao. O dolar fica DE FORA de proposito:
+# ele e cambio, nao retorno de aplicacao, e a serie dele e curta -- ver
+# janela_comparavel(), onde isso deixa de ser filosofia e vira aritmetica.
+CODIGOS_BENCHMARK = (CODIGO_IBOV, "SELIC", "CDI")
 
 CODIGO_SELIC = "SELIC"
 
@@ -387,13 +422,24 @@ def janela_comparavel():
     Devolve (inicio, fim). As fontes nao terminam no mesmo dia -- o BCB publica
     a taxa com alguns dias de atraso -- e comparar rendimento acumulado sobre
     janelas diferentes nao compara nada.
+
+    So olha CODIGOS_BENCHMARK, e isso NAO e detalhe. O inicio sai de um
+    max(MIN de cada serie), entao qualquer serie curta na tabela `indices`
+    encurta a janela de todo mundo. Quando o dolar entrou, em 02/12/2026, com
+    5 anos contra os 26 das outras, a janela teria caido de 2000-01-03 para
+    2021-12-01 sem erro nenhum -- o IBOV passaria a "render" o de 5 anos e a
+    tela de saude dos dados concordaria. Indice novo que nao seja benchmark de
+    rendimento NAO entra nesta tupla.
     """
+    marcadores = ", ".join("?" * len(CODIGOS_BENCHMARK))
     conexao = sqlite3.connect(CAMINHO_BANCO)
-    faixas = conexao.execute("""
+    faixas = conexao.execute(f"""
         SELECT MIN(data), MAX(data) FROM cotacoes_historicas
         UNION ALL
-        SELECT MIN(data), MAX(data) FROM indices GROUP BY codigo
-    """).fetchall()
+        SELECT MIN(data), MAX(data) FROM indices
+         WHERE codigo IN ({marcadores})
+         GROUP BY codigo
+    """, CODIGOS_BENCHMARK).fetchall()
     conexao.close()
 
     faixas = [faixa for faixa in faixas if faixa[0] is not None]

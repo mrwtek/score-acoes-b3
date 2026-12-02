@@ -368,6 +368,115 @@ orienta quando você voltar ao projeto depois de um tempo parado.
       de pregões diários e foram restauradas do backup. A defesa ficou no
       código (`_recusar_se_agregado()`), não só na documentação.
 
+- [x] **Rodada de dados e dois consertos silenciosos** (02/12/2026) — a
+      sessao comecou como manutencao ("faz tempo que nao rodo") e virou
+      diagnostico. Sete commits, de `580f77b` a `a7dfbf2`.
+
+      **Dados atualizados.** Precos e indices ate **01/12** (o CDI para em
+      30/11, defasagem normal do BCB), fundamento trimestral ate o **3T/2026**
+      nos 10 tickers que publicam, fundamentos da BolsAI do dia e os 9 CSVs da
+      camada de BI reexportados.
+
+      **O cache da CVM nunca era invalidado.** O `backfill_cvm.py` dizia
+      "0 novos" enquanto BBAS3, FIQE3, ITSA4 e PETR4 continuavam parados em
+      2026-06-30 — tres semanas depois de publicarem o 3T. A causa era uma
+      premissa escrita no proprio `cvm.py`: "arquivo publicado nao muda". Uma
+      varredura por `HEAD` mostrou que **8 dos 32 ZIPs em cache tinham mudado
+      no servidor, todos de 2022 a 2025** — ou seja, a CVM republica ate ano
+      fechado. O ITR de 2025 estava 59 KB maior.
+      Agora `baixar_ano()` confere por `HEAD` antes de reusar o cache (ETag, e
+      tamanho quando nao ha ETag gravado), guardando o que viu em
+      `data/cvm_cache/_cache_cvm.json`. `If-Modified-Since` **nao serve**:
+      medido, o servidor da CVM devolve 200 mesmo com data posterior ao
+      `Last-Modified` dele. `test_cvm_cache.py`, 13 testes, nenhum toca a rede.
+      **Ressalva honesta:** reprocessar os 8 arquivos republicados nao mudou
+      **nenhum** valor desta whitelist. O ganho concreto foram os 4 trimestres
+      recuperados, nao correcao de numero errado.
+
+      **A linha do IBOV sumia do grafico do painel.** A medida `IBOV base 100`
+      procurava a abertura com igualdade exata (`f_indice[data] = Desde`), e
+      `Desde` vem do `dim_calendario`, gerado com `CALENDAR()`, que tem **todo
+      dia corrido**. Data inicial em feriado ou fim de semana -> sem pregao
+      naquela data -> `Abertura` BLANK -> `DIVIDE` BLANK em **todos** os
+      pontos: sumia a serie inteira, nao so o primeiro ponto. Enquanto isso o
+      cartao `Retorno IBOV %` seguia mostrando 11,09%, o que fazia parecer
+      defeito do visual. Era a unica das tres medidas base 100 com o problema.
+      Conferido contra o banco: primeiro pregao 02/01/2026 (160.539), ultimo
+      30/11/2026 (178.348), base 100 = 111,09 — os mesmos 11,09% do cartao.
+      Confirmado por voce no painel.
+
+      **Um diagnostico errado no caminho, que virou documentacao.** A medida
+      foi corrigida as 09:58 e testada num painel aberto as 09:49; o sintoma
+      continuou igual e por um momento pareceu que o conserto nao servia. O
+      Power BI Desktop le o `.pbip` **uma vez, na abertura**, e o save seguinte
+      regrava o arquivo a partir da memoria — editar com ele aberto nao tem
+      efeito e ainda desfaz a mudanca. Esta na `POWERBI.md` §0.1, com o
+      `Get-Process PBIDesktop` para conferir antes de mexer.
+
+      **Tambem nesta sessao:** pagina Ranking do painel em tema escuro (fundo
+      #101716, cabecalho e cartao com a data do snapshot); ranking do score em
+      pagina HTML (`src/exportar_ranking_html.ps1` + `src/ranking.html`, que e
+      o **modelo** que o script preenche, nao artefato gerado); `posts/`
+      passou para o `.gitignore` — material pessoal, fora do projeto; e a
+      distorcao do P/L com prejuizo na janela de 12 meses virou armadilha
+      conhecida no `CLAUDE.md`, medida na VALE3 (P/L de 26,97 em 28/10 para
+      121,83 em 30/10, ROE de 5,27% para 1,12%, sem a empresa ter mudado).
+
+      **Duas coisas ficaram em aberto, nenhuma e tarefa comecada:**
+      1. Somar o lucro dos trimestres de `fundamentos_trimestrais` da R$ 0,56
+         bi em 12 meses na VALE3 (P/L implicito ~413), enquanto brapi (112,0) e
+         BolsAI (115,8) concordam num valor que implica ~R$ 2,05 bi. Quase
+         certamente lucro **consolidado** (o que o `cvm.py` grava) contra
+         **atribuivel a controladora** (o que o mercado usa), mas **isso nao
+         foi confirmado**.
+      2. BBSE3 tem `receita = 0` nos **55 trimestres** — holding, nao preenche
+         a conta 3.01. E anterior a esta sessao e nao foi tocado.
+
+- [x] **Dólar na tabela `indices`** (02/12/2026, tarefa nova, fora do PRD) —
+      série 1 do SGS/BCB, a **PTAX de venda**, cinco anos de histórico:
+      **1.256 pregões, de 2021-12-01 a 2026-12-01**. Aberta, sem token e sem
+      cota, no mesmo endpoint da Selic e do CDI — por isso o código novo coube
+      num número de dicionário: `fatiar_janelas()`, a conversão de data
+      brasileira e o tratamento do HTTP 406 já existiam e já tinham teste.
+
+      Entra com **`tipo='preco'`**, como o IBOV: dólar é nível, não taxa, então
+      rendimento é variação percentual e `fator_diario` sai vazio no BI.
+      Medido na própria série: mínimo **4,6175** (04/04/2022), máximo
+      **6,2086** (02/01/2025) e **−0,86%** em cinco anos — o dólar deu uma
+      volta inteira e voltou quase ao mesmo lugar.
+
+      **Duas armadilhas, as duas silenciosas, as duas medidas.**
+
+      1. A série 1 **atravessa a troca de moeda sem marca nenhuma na
+         resposta**: 30/06/1994 vale 2750,0000 (cruzeiros reais) e 01/07/1994
+         vale 1,0000 (reais). São −99,96% num dia, mesma assinatura da ISAE4.
+         Daí `INICIO_USD` ser um **piso**, não uma preferência — e data fixa,
+         não "hoje menos 5 anos", para o backfill ser determinístico.
+      2. **`janela_comparavel()` quase encolheu 21 anos.** Ela calcula o
+         início com `max(MIN de cada série)` sobre a tabela `indices` inteira,
+         e tudo começa em 2000-01-03. Um dólar de 5 anos teria levado a janela
+         do projeto para 2021-12-01: o `python indices.py` comparando 5 anos,
+         o `meta_exportacao.csv` gravando a janela curta e a tela de saúde dos
+         dados concordando — **sem erro e sem aviso**. Resolvido com
+         `CODIGOS_BENCHMARK`, e a regra geral ficou no CLAUDE.md: **índice
+         novo que não seja benchmark de rendimento não entra nessa tupla.**
+         Conferido depois do backfill de verdade: a janela continua
+         2000-01-03 → 2026-12-01.
+
+      `test_indices_usd.py`, **18 testes**, nenhum toca a rede; o `teste_17`
+      usa os valores reais de 1994 para ninguém remover o piso "para ter mais
+      histórico", e o `teste_08` garante que o filtro não virou "ignore o MIN
+      de todo mundo". As suítes vizinhas seguem passando (28, 22, 15 e 7).
+
+      **O dólar NÃO entra no score**, em categoria nenhuma, e não vira flag. A
+      metodologia da 7A é toda de empresa, e o primeiro indicador macro a
+      entrar nela merece decisão própria — não carona numa tarefa de coleta.
+
+      **Pendência, e é sua:** o `f_indice.csv` já sai com o USD, mas **o Power
+      BI não cria linha nova no visual sozinho**. Para ver o dólar no gráfico
+      de benchmark, é preciso acrescentar o código na legenda. Mesma pegadinha
+      de coluna nova, já anotada no DECISOES.md de 26/10.
+
 ### Limpeza de 26/10/2026 (ao retomar o projeto)
 Três coisas estavam fora do lugar depois de ~7 semanas parado:
 - `ESTADO.md` no disco tinha regredido para a versão de 02/09; restaurado da
@@ -382,8 +491,14 @@ Três coisas estavam fora do lugar depois de ~7 semanas parado:
 
 ## Em andamento
 
-- [ ] nada começado. **Mas leia o bloco abaixo antes de escolher a próxima
-      tarefa** — a coleta está parada e isso vale mais que o backlog.
+- [ ] nada começado.
+
+      **A única pendência que não é escolha de backlog é sua, não do código:**
+      gerar token novo da brapi e trocar no `.env`. O token antigo vazou num
+      traceback em 28/10 e nenhum código desfaz isso — o P2-1 só garante que
+      não vaza de novo. Detalhe na seção RESOLVIDO abaixo.
+      (A frase que estava aqui — "a coleta está parada" — descrevia o bug de
+      28/10, consertado no mesmo dia pelo P2-1.)
 
 ---
 
@@ -608,6 +723,11 @@ Depois: P1-9, P1-10 e a faixa P2 (robustez).
   companhias ficou três semanas de fora com o backfill dizendo "0 novos".
   Se aparecer `mudou no servidor desde o download, rebaixando`, é o conserto
   trabalhando, não erro. Ver DECISOES.md de 02/12.
+- Gerar a pagina HTML do ranking:
+  `powershell -File src\exportar_ranking_html.ps1` — sai em
+  `exports/ranking-b3.html`. O `src/ranking.html` e o **modelo** que o script
+  preenche (ele troca o marcador `/* SNAPSHOT */` pelo JSON do dia), entao nao
+  apague nem edite esperando ver o ranking ali.
 - Ver o que rendeu mais até agora: `cd src && python indices.py`
 - Backup manual antes de mexer em schema (o automático tem throttle diário e
   pode já ter sido "gasto" hoje):

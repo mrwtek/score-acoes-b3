@@ -9,6 +9,72 @@ do resultado — e vai ficar tentado a "consertar" o que já estava certo.
 
 ---
 
+## 02/12/2026 — o dólar entra como nível, com 5 anos e fora dos benchmarks
+
+**Decisão:** o dólar vem da **série 1 do SGS** (PTAX de venda), grava na tabela
+`indices` com `tipo='preco'`, começa em **2021-12-01** e **não** entra em
+`CODIGOS_BENCHMARK`. Três escolhas, três razões diferentes.
+
+**Por que o SGS e não outra fonte.** Testei as três que existem. A Olinda
+(`olinda.bcb.gov.br/.../CotacaoDolarPeriodo`) traz compra e venda separadas
+mais o horário, e responde bem — mas só vale a pena se alguém quiser o spread,
+e o custo é sintaxe OData com datas em `MM-DD-AAAA`. O Yahoo (`BRL=X`) tem
+cotação contínua e o projeto já sabe falar com ele, mas começa em dez/2003 e
+não é PTAX. O SGS ganhou por um motivo chato e decisivo: **é o mesmo endpoint
+da Selic e do CDI**, então `fatiar_janelas()`, `_converter_pontos_bcb()` e o
+tratamento de HTTP 406 já existem e já estão testados. Código novo: um número
+num dicionário. A PTAX também é a referência usada em contrato, o que importa
+mais que 0,02% de precisão.
+
+**Por que 'preco' e não 'taxa_diaria'.** Pedido seu, decisão óbvia, registrada
+porque o erro é fácil e silencioso: tratar 5,5686 como "5,5686% ao dia" dá
++11,4% em dois dias. Está fixado no `teste_16`, que compara as duas contas
+lado a lado.
+
+**Por que 5 anos, e por que data fixa.** Cinco anos foi escolha sua, e o piso
+protege de uma armadilha que eu não esperava: a série 1 existe desde
+28/11/1984 e **atravessa as trocas de moeda sem nenhuma marca na resposta**.
+Medido:
+
+| data | valor | moeda |
+|---|---|---|
+| 30/06/1994 | 2750,0000 | cruzeiros reais por dólar |
+| 01/07/1994 | 1,0000 | reais por dólar |
+
+São −99,96% num dia, e a resposta da API não diz nada. É a mesma assinatura do
+desdobramento não ajustado da ISAE4. `INICIO_USD` é data **fixa** e não "hoje
+menos 5 anos" para o backfill ser determinístico: rodar duas vezes no mesmo mês
+pede a mesma janela, e a série só cresce. O `teste_17` usa os valores reais de
+1994, para ninguém remover o piso "para ter mais histórico".
+
+**Por que fora de CODIGOS_BENCHMARK — e esta é a parte que quase passou.**
+`janela_comparavel()` calcula o início com `max(MIN de cada série)` sobre a
+tabela `indices` inteira. Hoje tudo começa em 2000-01-03. Um dólar de 5 anos
+teria mudado a janela do projeto inteiro para **2021-12-01**: o `python
+indices.py` passaria a comparar 5 anos, o `meta_exportacao.csv` gravaria a
+janela curta, e a tela de saúde dos dados concordaria com tudo. **Nenhum erro,
+nenhum aviso** — só números 21 anos menores parecendo verdade.
+
+Considerei duas alternativas. Puxar o dólar desde 2000 resolveria por acidente,
+mas contraria o que você pediu e deixa a armadilha armada para o próximo índice
+curto. Fazer `janela_comparavel()` usar o **menor** MIN em vez do maior estaria
+errado de outro jeito: ela existe justamente para não comparar períodos
+diferentes. O filtro explícito foi o único que diz o que quer dizer — câmbio
+não é retorno de aplicação, e a tupla documenta isso onde dói.
+
+Fica a regra geral, no CLAUDE.md: **índice novo que não seja benchmark de
+rendimento não entra em `CODIGOS_BENCHMARK`.** O `teste_08` garante que o
+filtro não virou "ignore o MIN de todo mundo" — um IBOV começando em 2010
+ainda encurta a janela, porque ele *é* benchmark.
+
+**O que isto não faz.** O dólar não entra no score, em categoria nenhuma, e
+não vira flag. A metodologia é toda de empresa (seção 7A do PRD) e o primeiro
+indicador macro a entrar nela merece decisão própria, não carona numa tarefa
+de coleta. Usar câmbio contra exportadoras como VALE3 e PETR4 é conversa de
+outro dia.
+
+---
+
 ## 02/12/2026 — o cache da CVM se confere por HEAD, em todos os anos
 
 **Decisão:** `baixar_ano()` não trata mais o ZIP em cache como definitivo. Antes

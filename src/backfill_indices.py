@@ -1,5 +1,5 @@
 """
-Preenche a tabela `indices` com Ibovespa (brapi) e Selic/CDI (Banco Central).
+Preenche a tabela `indices` com Ibovespa (brapi), Selic/CDI e dolar (BCB).
 
 Como o backfill_yahoo.py, NAO e script de uso unico: roda junto com ele, uma
 vez por mes.
@@ -9,12 +9,15 @@ dos precos: pela brapi ele parava em 3 meses, e benchmark de 3 meses contra
 serie de anos nao compara nada. Se o Yahoo falhar, o script cai para a brapi
 e AVISA -- 3 meses e melhor que nada, desde que se saiba.
 
-Selic e CDI vem do SGS, que e aberto mas recusa janela maior que 10 anos em
-serie diaria; o indices.py fatia e remonta sozinho.
+Selic, CDI e dolar vem do SGS, que e aberto mas recusa janela maior que 10
+anos em serie diaria; o indices.py fatia e remonta sozinho.
 
 Por padrao tudo e buscado desde o primeiro dia que existe em
 `cotacoes_historicas`, para o benchmark cobrir exatamente o periodo que da
-para comparar.
+para comparar. O dolar e a excecao: ele nunca comeca antes de
+`indices.INICIO_USD`, porque a serie 1 do SGS troca de moeda em 01/07/1994
+sem avisar (ver o comentario la). Pedir uma data mais recente na linha de
+comando continua valendo para ele -- o piso corta para tras, nao para frente.
 
 Uso:
     python backfill_indices.py              # desde o inicio da serie de precos
@@ -33,6 +36,8 @@ from banco import (
 )
 from indices import (
     CODIGO_IBOV,
+    CODIGO_USD,
+    INICIO_USD,
     SERIES_BCB,
     TIPOS,
     buscar_ibov,
@@ -83,12 +88,33 @@ def coletar_ibov(data_inicial):
     return True
 
 
-def coletar_taxas(data_inicial):
+# Piso por serie: antes desta data o numero existe mas nao serve. Hoje so o
+# dolar precisa, pela troca de moeda de 1994; Selic e CDI nao tem o problema.
+INICIO_MINIMO = {CODIGO_USD: INICIO_USD}
+
+
+def inicio_da_serie(nome, data_inicial):
+    """A data inicial pedida, respeitando o piso da serie.
+
+    `max` e nao `or`: quem pedir 2024 na linha de comando recebe 2024 no
+    dolar tambem. O piso so impede de ir longe DEMAIS para tras.
+    """
+    piso = INICIO_MINIMO.get(nome)
+    return max(data_inicial, piso) if piso else data_inicial
+
+
+def coletar_series_bcb(data_inicial):
+    """Selic, CDI e dolar, cada um na janela que faz sentido para ele."""
     falhas = []
     for nome in sorted(SERIES_BCB):
         time.sleep(PAUSA_ENTRE_CHAMADAS)
 
-        pontos = buscar_serie_bcb(nome, data_inicial)
+        desde = inicio_da_serie(nome, data_inicial)
+        if desde != data_inicial:
+            print(f"{nome}: comecando em {desde} e nao em {data_inicial} "
+                  f"(piso da serie).")
+
+        pontos = buscar_serie_bcb(nome, desde)
         if pontos is None:
             falhas.append(nome)
             continue
@@ -120,6 +146,8 @@ def imprimir_resumo():
 
     # A defasagem entre as fontes nao e bug, mas atrapalha quem comparar
     # rendimento sem perceber: o BCB publica a taxa com alguns dias de atraso.
+    # O dolar tem inicio proprio de proposito, entao nao entra no aviso de
+    # inicio; o de fim vale para ele como para os outros.
     ultimas = {codigo: ultima for codigo, _, _, _, ultima in linhas}
     if len(set(ultimas.values())) > 1:
         print("\nAtencao: as series terminam em datas diferentes "
@@ -139,11 +167,11 @@ def main():
         print(f"Data invalida: {data_inicial!r}. Use o formato AAAA-MM-DD.")
         return
 
-    print(f"Ibovespa, Selic e CDI: desde {data_inicial}.")
+    print(f"Ibovespa, Selic, CDI e dolar: desde {data_inicial}.")
     print()
 
     ok_ibov = coletar_ibov(data_inicial)
-    falhas = coletar_taxas(data_inicial)
+    falhas = coletar_series_bcb(data_inicial)
 
     if not ok_ibov:
         falhas.insert(0, CODIGO_IBOV)

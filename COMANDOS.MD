@@ -124,7 +124,7 @@ não há um ano para somar.
 
 ### `python backfill_indices.py`
 **O que faz:** baixa o Ibovespa (Yahoo, com a brapi como plano B) e as séries
-diárias de Selic e CDI (Banco Central) e grava na tabela `indices`.
+de Selic, CDI e **dólar PTAX** (Banco Central) e grava na tabela `indices`.
 **Quando rodar:** junto com o `backfill_yahoo.py`, uma vez por mês. Desde
 12/11/2026 o Ibovespa vem do Yahoo (`^BVSP`) e alcança 2000; se o Yahoo
 falhar, o script cai para a brapi (3 meses) e **avisa na tela** — se aparecer
@@ -137,6 +137,14 @@ menor sem ninguém perceber.
 dia que existe em `cotacoes_historicas`, para o benchmark cobrir exatamente o
 período comparável. Avisa se as séries terminarem em datas diferentes — o BCB
 publica a taxa com alguns dias de atraso, e isso é da fonte, não erro.
+O **dólar nunca começa antes de `indices.INICIO_USD`** (hoje 2021-12-01),
+porque a série 1 do SGS atravessa o Plano Real trocando de moeda sem avisar —
+ver CLAUDE.md. Quando o piso morde, o script diz na tela:
+`USD: comecando em 2021-12-01 e nao em 2000-01-03 (piso da serie)`. Isso é o
+conserto trabalhando, não erro. Pedir uma data **mais recente** na linha de
+comando continua valendo para ele: o piso corta para trás, nunca para frente.
+**O dólar não é benchmark** e fica de fora da janela comparável de propósito.
+
 **Variante:** `python backfill_indices.py 2026-01-01` busca desde a data dada.
 
 ### `python teses.py`
