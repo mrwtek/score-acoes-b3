@@ -4,5 +4,53 @@
   "displayName": "Ranking",
   "displayOption": "FitToPage",
   "height": 1080,
-  "width": 1920
+  "width": 1920,
+  "objects": {
+    "background": [
+      {
+        "properties": {
+          "color": {
+            "solid": {
+              "color": {
+                "expr": {
+                  "Literal": {
+                    "Value": "'#101716'"
+                  }
+                }
+              }
+            }
+          },
+          "transparency": {
+            "expr": {
+              "Literal": {
+                "Value": "0D"
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "visualInteractions": [
+    {
+      "source": "469817221049257e9e87",
+      "target": "0000964a51f76833c122",
+      "type": "DataFilter"
+    },
+    {
+      "source": "0000964a51f76833c122",
+      "target": "469817221049257e9e87",
+      "type": "DataFilter"
+    },
+    {
+      "source": "469817221049257e9e87",
+      "target": "8f674dd09db04532ae13",
+      "type": "NoFilter"
+    },
+    {
+      "source": "0000964a51f76833c122",
+      "target": "8f674dd09db04532ae13",
+      "type": "NoFilter"
+    }
+  ]
 }
