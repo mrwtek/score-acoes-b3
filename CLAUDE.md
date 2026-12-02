@@ -403,6 +403,26 @@ atrapalharem a tarefa atual, mas não conserte fora de hora.
   Único caso em 62 mil pregões; o IBOV está limpo.
 - **IFIX não existe com histórico em nenhuma fonte atual**, então os 3 FIIs da
   carteira continuam comparados contra o Ibovespa, que é comparação torta.
+- **P/L e ROE perdem o sentido enquanto houver prejuízo trimestral na janela
+  de 12 meses.** Não é erro de coleta nem de cálculo: é o indicador fazendo o
+  que promete, com um denominador perto de zero. Medido na VALE3 em
+  02/12/2026 — o prejuízo de R$ 23,22 bi do 4T/2025 ainda está na janela, e o
+  P/L saltou de **26,97 em 28/10 para 121,83 em 30/10**, quando a BolsAI
+  incorporou o 3T; no mesmo passo o ROE caiu de 5,27% para 1,12% e a margem
+  líquida de 3,99% para 0,26%. Os três trimestres de 2026 já somam R$ 23,78
+  bi: quando o 4T/2025 sair da janela, na publicação do 4T/2026, o P/L volta
+  para a casa de 10 sozinho. **A ação não ficou cara e a empresa não mudou** —
+  a janela é que ainda carrega o trimestre ruim. Como valuation é a única
+  categoria relativa ao universo, um P/L assim empurra o papel para o fim da
+  fila sem dizer nada sobre preço. Vale para qualquer papel com resultado
+  concentrado; é a mesma razão de `indicadores_historicos.py` usar 12 meses
+  móveis, já que a PETR4 concentra impairment no 4T.
+  Ao conferir isto, atenção a uma diferença que ficou em aberto: somando o
+  lucro dos trimestres de `fundamentos_trimestrais` dá R$ 0,56 bi em 12 meses
+  (P/L implícito ~413), enquanto brapi (112,0) e BolsAI (115,8) concordam num
+  valor que implica ~R$ 2,05 bi. Quase certamente é lucro **consolidado**
+  (o que o `cvm.py` grava) contra lucro **atribuível à controladora** (o que
+  as fontes de mercado usam), mas isso não foi confirmado.
 - Whitelist pequena para normalização relativa e PCA terem significado
   estatístico (P1-8).
 - `pausado` e `encerrar` são globais compartilhadas entre threads sem
