@@ -150,8 +150,15 @@ table _Medidas
 			VAR Desde = CALCULATE ( MIN ( dim_calendario[Date] ), ALLSELECTED ( dim_calendario ) )
 			VAR Serie =
 			    CALCULATETABLE ( f_indice, f_indice[codigo] = "IBOV", ALL ( dim_calendario ) )
+			-- Desde e a primeira data do CALENDARIO, que tem todo dia corrido.
+			-- Casar por igualdade quebrava quando ela caia em feriado ou fim de
+			-- semana: sem pregao em 01/01, a abertura virava BLANK e levava a
+			-- serie INTEIRA junto, nao so o primeiro ponto. Primeiro e o primeiro
+			-- pregao que existe na serie -- mesmo criterio da 'Retorno IBOV %'.
+			VAR Primeiro =
+			    MINX ( FILTER ( Serie, f_indice[data] >= Desde ), f_indice[data] )
 			VAR Abertura =
-			    MAXX ( FILTER ( Serie, f_indice[data] = Desde ), f_indice[valor] )
+			    MAXX ( FILTER ( Serie, f_indice[data] = Primeiro ), f_indice[valor] )
 			VAR Atual =
 			    MAXX ( FILTER ( Serie, f_indice[data] = Ate ), f_indice[valor] )
 			RETURN
